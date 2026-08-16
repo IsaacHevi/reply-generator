@@ -1,0 +1,119 @@
+# Reply Generator v2
+
+Personal tool for [@Isaac_Dev0](https://x.com/Isaac_Dev0). Three jobs, three tabs.
+It drafts replies. It never posts — you copy, click through to X, and paste.
+
+Built to [SPEC.md](./SPEC.md).
+
+## Setup
+
+```bash
+npm install
+cp .env.local.example .env.local   # then fill in the two keys
+npm run dev
+```
+
+```
+TWITTERAPI_IO_KEY=   # api.twitterapi.io
+ANTHROPIC_API_KEY=   # console.anthropic.com
+X_HANDLE=Isaac_Dev0
+```
+
+Both keys are server-only. Nothing is prefixed `NEXT_PUBLIC_`, and every external
+call happens in a route handler.
+
+Deploy: push to Vercel, mirror the three env vars in project settings.
+
+## Where things live
+
+| | |
+|---|---|
+| `lib/identity.ts` | who I am. injected into every system prompt |
+| `lib/voice.ts` | voice rules, appended to every system prompt |
+| `lib/prompts.ts` | the three system prompts + user message builders |
+| `lib/twitterapi.ts` | twitterapi.io client, pagination, field normalization |
+| `lib/anthropic.ts` | JSON-array generation with one parse retry |
+| `lib/dedupe.ts` | trigram fingerprint, Jaccard, opening check |
+| `lib/followers.ts` | cached follower set, incremental sync |
+| `lib/store.ts` | localStorage: history, dismissed, lists, root checks, settings |
+| `app/api/feed/*` | one route per tab, filters applied server-side |
+| `app/api/generate` | prompt → candidates → dedupe → maybe regenerate |
+
+State is localStorage only. No database. **Export JSON from Settings now and
+then** — a browser wipe takes the history with it, and the history is what the
+dedupe engine runs against.
+
+## Credits
+
+Every fetch and every draft costs money, so:
+
+- **Nothing runs on load.** No polling, no cron. Refresh is a button.
+- **Only the 8 freshest cards draft automatically.** A 50-post feed would
+  otherwise be 50 Claude calls per refresh. Everything else is a per-card
+  "Draft replies" button, or "Draft next 10" at the bottom. Settings turns the
+  auto-drafting off entirely.
+- **`maxPages` is capped** (default 5, settable 1–10) for Connect and My Replies.
+  Watchlist ignores it and pages until 50 posts qualify or the 12h window runs
+  out, whichever comes first, with a hard stop at 25 pages.
+- The connect feed is hard-capped at 50 posts, and the header warns past 100
+  copies in a day. Volume is what triggers throttling, not wording.
+- **Every refresh prints its funnel** to the server console and shows a one-line
+  version above the feed, so you can see which filter ate the results.
+
+## The dedupe engine
+
+Tab 1 fires the same shape of reply at dozens of accounts a day, so this is the
+part that keeps it from reading like a bot.
+
+A candidate is rejected when its word-trigram Jaccard overlap against any of the
+last 60 used replies exceeds `0.5`, or when its first three words match the
+opening of any reply in history. On rejection the whole set is regenerated once,
+with the rejected text passed back as explicit negatives. Anything still too
+close is **shown flagged amber, not dropped** — you decide. Every candidate
+carries a `sim` badge, green or amber.
+
+The last 40 used replies also go into the prompt as shapes to avoid.
+
+## Follower cache (tab 1)
+
+Connect drops posts by people who already follow you. Rather than a paid
+follow-check per candidate per refresh, `lib/followers.ts` keeps a lowercased
+set in localStorage (`rg:followers`). Page 1 of `/twitter/user/followers` is
+newest-first, so an incremental sync stops at the first page containing a name
+it already has — normally one call. It runs automatically when the cache is
+over 12h old; Settings has "Sync now" and "Rebuild".
+
+If the cache is empty or a sync fails, the feed **doesn't silently show
+everyone**: a banner says the check is unavailable and affected cards carry a
+small grey dot.
+
+## Which comments count as mine (tab 2)
+
+`to:Isaac_Dev0` returns every reply aimed at you anywhere, including replies to
+comments you left under a stranger's post. A comment is only kept when its
+`conversationId` is the id of a post **you authored**, resolved against a 7-day
+window of your own tweets (a comment today can land on Tuesday's post). Roots
+outside that window get batch-fetched once and the verdict is cached in
+`rg:rootcheck`. A comment whose root can't be resolved is dropped — a false
+positive there is exactly the bug being fixed.
+
+## Notes on the API
+
+X disabled `since:` / `until:`. The client uses `since_time:<unix>` /
+`until_time:<unix>` in **seconds**, inline in the query string — never as
+separate params. Search operators are treated as a hint; every filter
+(verified, follower count, age, replies, retweets) is re-applied to the returned
+objects, which are the authority.
+
+Param naming is inconsistent across endpoints and the errors are unhelpful when
+you get it wrong: `/twitter/list/tweets` wants **`listId`**, `/twitter/list/members`
+wants **`list_id`**, `/twitter/user/followers` wants **`userName`**.
+
+## Tests
+
+```bash
+node --experimental-strip-types scratch/logic.test.ts      # dedupe, fences, age, list ids
+node --experimental-strip-types scratch/followers.test.ts  # follower sync, stubbed fetch
+```
+
+The network layers are exercised by using the app.

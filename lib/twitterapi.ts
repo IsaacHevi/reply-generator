@@ -1,0 +1,206 @@
+import type { Tweet, TweetAuthor } from "./types";
+
+const BASE = "https://api.twitterapi.io";
+
+function key(): string {
+  const k = process.env.TWITTERAPI_IO_KEY;
+  if (!k) throw new Error("TWITTERAPI_IO_KEY is not set");
+  return k;
+}
+
+async function get<T>(path: string, params: Record<string, string | undefined>): Promise<T> {
+  const url = new URL(BASE + path);
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== "") url.searchParams.set(k, v);
+  }
+  const res = await fetch(url, {
+    headers: { "X-API-Key": key() },
+    cache: "no-store",
+  });
+  const body = await res.text();
+  if (!res.ok) {
+    throw new Error(`twitterapi.io ${res.status} on ${path}: ${body.slice(0, 300)}`);
+  }
+  try {
+    return JSON.parse(body) as T;
+  } catch {
+    throw new Error(`twitterapi.io returned non-JSON on ${path}: ${body.slice(0, 300)}`);
+  }
+}
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+function normalizeAuthor(a: any): TweetAuthor {
+  return {
+    userName: a?.userName ?? a?.screen_name ?? a?.username ?? "",
+    name: a?.name ?? "",
+    followers: Number(a?.followers ?? a?.followers_count ?? 0) || 0,
+    isBlueVerified: Boolean(a?.isBlueVerified ?? a?.isVerified ?? a?.verified ?? false),
+    description: a?.description ?? "",
+    profilePicture: a?.profilePicture ?? a?.profile_image_url_https ?? undefined,
+  };
+}
+
+/** Field names drift between endpoints, so everything funnels through here. */
+export function normalizeTweet(t: any): Tweet {
+  const inReplyToId = t?.inReplyToId ?? t?.in_reply_to_status_id ?? t?.inReplyToStatusId ?? null;
+  return {
+    id: String(t?.id ?? t?.id_str ?? ""),
+    text: t?.text ?? t?.full_text ?? "",
+    createdAt: t?.createdAt ?? t?.created_at ?? "",
+    author: normalizeAuthor(t?.author ?? t?.user ?? {}),
+    inReplyToId: inReplyToId ? String(inReplyToId) : null,
+    conversationId: t?.conversationId ? String(t.conversationId) : null,
+    isReply: Boolean(t?.isReply ?? (inReplyToId ? true : false)),
+    isRetweet: Boolean(t?.retweeted_status ?? t?.retweetedTweet ?? /^RT @/.test(t?.text ?? "")),
+    retweetCount: Number(t?.retweetCount ?? 0) || 0,
+    replyCount: Number(t?.replyCount ?? 0) || 0,
+    likeCount: Number(t?.likeCount ?? 0) || 0,
+    viewCount: Number(t?.viewCount ?? 0) || 0,
+  };
+}
+
+interface Page {
+  tweets: any[];
+  has_next_page?: boolean;
+  next_cursor?: string;
+}
+
+function readPage(raw: any): Page {
+  const tweets = raw?.tweets ?? raw?.data?.tweets ?? raw?.data ?? [];
+  return {
+    tweets: Array.isArray(tweets) ? tweets : [],
+    has_next_page: Boolean(raw?.has_next_page),
+    next_cursor: raw?.next_cursor ?? "",
+  };
+}
+
+export interface PaginateOptions {
+  /** Hard cap so one bad query cannot drain credits. */
+  maxPages?: number;
+  /**
+   * Called with each page's normalized tweets. Return true to stop paginating,
+   * e.g. once results have fallen out of the time window.
+   */
+  stopWhen?: (pageTweets: Tweet[], all: Tweet[]) => boolean;
+}
+
+async function paginate(
+  path: string,
+  params: Record<string, string | undefined>,
+  opts: PaginateOptions = {},
+): Promise<Tweet[]> {
+  const maxPages = opts.maxPages ?? 5;
+  const out: Tweet[] = [];
+  let cursor: string | undefined;
+
+  for (let page = 0; page < maxPages; page++) {
+    const raw = await get<any>(path, { ...params, cursor });
+    const { tweets, has_next_page, next_cursor } = readPage(raw);
+    const normalized = tweets.map(normalizeTweet).filter((t) => t.id);
+    out.push(...normalized);
+
+    if (opts.stopWhen?.(normalized, out)) break;
+    if (!has_next_page || !next_cursor) break;
+    cursor = next_cursor;
+  }
+  return out;
+}
+
+/**
+ * X killed the `since:` / `until:` operators. Unix *seconds*, inline in the
+ * query string, is the only thing that works. Never pass these as params.
+ */
+export function sinceTime(unixSeconds: number): string {
+  return `since_time:${unixSeconds}`;
+}
+
+export function untilTime(unixSeconds: number): string {
+  return `until_time:${unixSeconds}`;
+}
+
+export function advancedSearch(query: string, opts?: PaginateOptions): Promise<Tweet[]> {
+  return paginate("/twitter/tweet/advanced_search", { query, queryType: "Latest" }, opts);
+}
+
+export function listTweets(listId: string, opts?: PaginateOptions): Promise<Tweet[]> {
+  return paginate("/twitter/list/tweets", { listId }, opts);
+}
+
+/**
+ * Note the snake_case: this endpoint wants `list_id` while /list/tweets wants
+ * `listId`. One page (20 members) is enough to prove the list exists, and
+ * paginating further would just burn credits on a validation call.
+ */
+export async function listMembers(
+  listId: string,
+): Promise<{ count: number; hasMore: boolean; names: string[]; listName?: string }> {
+  const raw = await get<any>("/twitter/list/members", { list_id: listId });
+  const members: any[] = Array.isArray(raw?.members) ? raw.members : [];
+  return {
+    count: members.length,
+    hasMore: Boolean(raw?.has_next_page),
+    names: members.map((m) => m?.userName ?? m?.name ?? "").filter(Boolean),
+    listName: raw?.name ?? raw?.list?.name ?? undefined,
+  };
+}
+
+/**
+ * One page of followers, newest first. That ordering is what makes incremental
+ * sync possible: once a page contains a name we already have, everything after
+ * it is older and therefore already cached.
+ */
+export async function followersPage(
+  userName: string,
+  cursor?: string,
+  pageSize = 200,
+): Promise<{ usernames: string[]; hasNextPage: boolean; nextCursor: string }> {
+  const raw = await get<any>("/twitter/user/followers", {
+    userName,
+    pageSize: String(pageSize),
+    cursor,
+  });
+  const followers: any[] = Array.isArray(raw?.followers) ? raw.followers : [];
+  return {
+    usernames: followers
+      .map((f) => String(f?.userName ?? f?.screen_name ?? "").toLowerCase())
+      .filter(Boolean),
+    hasNextPage: Boolean(raw?.has_next_page),
+    nextCursor: raw?.next_cursor ?? "",
+  };
+}
+
+/** Used by tab 2 when a conversation root isn't already in the `from:` results. */
+export async function tweetsByIds(ids: string[]): Promise<Tweet[]> {
+  const unique = [...new Set(ids.filter(Boolean))];
+  if (!unique.length) return [];
+  const out: Tweet[] = [];
+  for (let i = 0; i < unique.length; i += 100) {
+    const raw = await get<any>("/twitter/tweets", { tweet_ids: unique.slice(i, i + 100).join(",") });
+    const tweets = raw?.tweets ?? raw?.data ?? [];
+    out.push(...(Array.isArray(tweets) ? tweets : []).map(normalizeTweet).filter((t) => t.id));
+  }
+  return out;
+}
+
+/**
+ * Every tab needs "did I already reply to this?". One cheap search over my own
+ * recent output, reduced to the set of things it was replying to.
+ */
+export async function repliedToIds(handle: string, hoursBack: number, maxPages = 3): Promise<Set<string>> {
+  const since = Math.floor(Date.now() / 1000) - Math.floor(hoursBack * 3600);
+  const mine = await advancedSearch(`from:${handle} ${sinceTime(since)}`, { maxPages });
+  const ids = new Set<string>();
+  for (const t of mine) if (t.inReplyToId) ids.add(t.inReplyToId);
+  return ids;
+}
+
+/** Same query as above, but the caller wants the tweets themselves (tab 2). */
+export async function myRecentTweets(handle: string, hoursBack: number, maxPages = 3): Promise<Tweet[]> {
+  const since = Math.floor(Date.now() / 1000) - Math.floor(hoursBack * 3600);
+  return advancedSearch(`from:${handle} ${sinceTime(since)}`, { maxPages });
+}
+
+export function tweetUrl(userName: string, id: string): string {
+  return `https://x.com/${userName}/status/${id}`;
+}
