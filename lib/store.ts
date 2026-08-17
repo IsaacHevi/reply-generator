@@ -13,6 +13,7 @@ export const DEFAULT_SETTINGS: Settings = {
   maxPages: 5,
   autoDraft: true,
   originalsOnly: true,
+  disabledQueries: [],
 };
 
 function read<T>(key: string, fallback: T): T {
@@ -157,7 +158,20 @@ export function renameList(id: string, label: string): ListEntry[] {
 /* ---------- settings ---------- */
 
 export function getSettings(): Settings {
-  return { ...DEFAULT_SETTINGS, ...read<Partial<Settings>>(K.settings, {}) };
+  const stored = read<Partial<Settings>>(K.settings, {});
+  return {
+    ...DEFAULT_SETTINGS,
+    ...stored,
+    disabledQueries: Array.isArray(stored.disabledQueries) ? stored.disabledQueries : [],
+  };
+}
+
+/** Tab 1: flip one connect query on or off. */
+export function setQueryEnabled(id: string, enabled: boolean): Settings {
+  const off = new Set(getSettings().disabledQueries);
+  if (enabled) off.delete(id);
+  else off.add(id);
+  return saveSettings({ disabledQueries: [...off] });
 }
 
 export function saveSettings(patch: Partial<Settings>): Settings {

@@ -35,6 +35,7 @@ Deploy: push to Vercel, mirror the three env vars in project settings.
 | `lib/anthropic.ts` | JSON-array generation with one parse retry |
 | `lib/dedupe.ts` | trigram fingerprint, Jaccard, opening check |
 | `lib/followers.ts` | cached follower set, incremental sync |
+| `lib/queries.ts` | tab 1's connect query set, niche gate, merge rules |
 | `lib/store.ts` | localStorage: history, dismissed, lists, root checks, settings |
 | `app/api/feed/*` | one route per tab, filters applied server-side |
 | `app/api/generate` | prompt → candidates → dedupe → maybe regenerate |
@@ -52,10 +53,11 @@ Every fetch and every draft costs money, so:
   otherwise be 50 Claude calls per refresh. Everything else is a per-card
   "Draft replies" button, or "Draft next 10" at the bottom. Settings turns the
   auto-drafting off entirely.
-- **`maxPages` is capped** (default 5, settable 1–10) for Connect and My Replies.
-  Watchlist ignores it and pages until 50 posts qualify or the 12h window runs
-  out, whichever comes first, with a hard stop at 25 pages.
-- The connect feed is hard-capped at 50 posts, and the header warns past 100
+- **`maxPages` is capped** (default 5, settable 1–10) for My Replies. Connect
+  ignores it — it runs one page per query, sixteen queries, ~320 results.
+  Watchlist ignores it too and pages until 50 posts qualify or the 12h window
+  runs out, whichever comes first, with a hard stop at 25 pages.
+- The connect feed is hard-capped at 25 posts, and the header warns past 100
   copies in a day. Volume is what triggers throttling, not wording.
 - **Every refresh prints its funnel** to the server console and shows a one-line
   version above the feed, so you can see which filter ate the results.
@@ -73,6 +75,27 @@ close is **shown flagged amber, not dropped** — you decide. Every candidate
 carries a `sim` badge, green or amber.
 
 The last 40 used replies also go into the prompt as shapes to avoid.
+
+## The connect query set (tab 1)
+
+One search for `"let's connect" SaaS` only ever found one shape of post.
+`lib/queries.ts` holds sixteen: explicit connect bait, the "hey X algorithm"
+template, and "drop what you're building" prompts. Each is its own search, one
+page, four in flight with 300ms between launches. A query that errors is logged
+and skipped — one bad phrase can't take the refresh down.
+
+Results merge in this order: dedupe by tweet id (each post keeps a
+`matchedQueries` list, shown as tags on the card) → **niche gate**, where a
+query with `nicheGate: true` only gets to claim a post whose text names a niche
+from `NICHE_TOKENS`, because `"drop your project"` otherwise pulls in crypto and
+follow trains → the usual filters (verified, >50 followers, 24h, not already
+following you, not dismissed, not already replied to) → **one post per author**,
+newest, since some accounts run this bait several times a day → newest-first,
+capped at 25.
+
+Every refresh prints a per-query breakdown (`lc-saas: 20 → 3 kept · algo-hey:
+12 → 5 kept`) above the feed. After a week that tells you which queries are
+worth keeping; Settings has a checkbox per query to switch off the rest.
 
 ## Follower cache (tab 1)
 
@@ -114,6 +137,7 @@ wants **`list_id`**, `/twitter/user/followers` wants **`userName`**.
 ```bash
 node --experimental-strip-types scratch/logic.test.ts      # dedupe, fences, age, list ids
 node --experimental-strip-types scratch/followers.test.ts  # follower sync, stubbed fetch
+node --experimental-strip-types scratch/queries.test.ts    # niche gate, dedupe, one-per-author
 ```
 
 The network layers are exercised by using the app.

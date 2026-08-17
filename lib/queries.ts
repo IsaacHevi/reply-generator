@@ -1,0 +1,110 @@
+/**
+ * Tab 1 used to be one search for `"let's connect" SaaS`. One query means one
+ * shape of post; these are the sixteen shapes the bait actually comes in.
+ */
+
+// Extension included so `node --experimental-strip-types` can resolve this
+// module directly from scratch/queries.test.ts.
+import { tweetTimeMs } from "./time.ts";
+import type { Tweet } from "./types";
+
+export type ConnectQuery = {
+  id: string;
+  phrase: string; // goes into the search verbatim
+  nicheGate: boolean; // require a niche keyword in the post text
+  enabled: boolean;
+};
+
+export const CONNECT_QUERIES: ConnectQuery[] = [
+  // --- explicit connect bait, niche named in the query itself ---
+  { id: "lc-saas", phrase: `"let's connect" SaaS`, nicheGate: false, enabled: true },
+  { id: "lc-bip", phrase: `"let's connect" "building in public"`, nicheGate: false, enabled: true },
+  { id: "lc-indie", phrase: `"let's connect" indie hacker`, nicheGate: false, enabled: true },
+  { id: "lc-founders", phrase: `"let's connect" founders startup`, nicheGate: false, enabled: true },
+  { id: "ltc-saas", phrase: `"looking to connect" SaaS`, nicheGate: false, enabled: true },
+  { id: "ltc-bip", phrase: `"looking to connect" "building in public"`, nicheGate: false, enabled: true },
+  { id: "wtc-saas", phrase: `"want to connect" SaaS`, nicheGate: false, enabled: true },
+  { id: "grow-saas", phrase: `"grow together" SaaS founders`, nicheGate: false, enabled: true },
+
+  // --- the "hey X algorithm" format, which is the exact template I reply to ---
+  { id: "algo-hey", phrase: `"hey x algorithm"`, nicheGate: true, enabled: true },
+  { id: "algo-dear", phrase: `"dear x algorithm"`, nicheGate: true, enabled: true },
+  { id: "algo-connect", phrase: `"x algorithm" "connect with"`, nicheGate: true, enabled: true },
+
+  // --- "tell me what you're building" prompts ---
+  { id: "drop-working", phrase: `"drop what you're working on"`, nicheGate: true, enabled: true },
+  { id: "drop-building", phrase: `"what are you building" drop`, nicheGate: true, enabled: true },
+  { id: "drop-project", phrase: `"drop your project"`, nicheGate: true, enabled: true },
+  { id: "tell-working", phrase: `"tell me what you're working on"`, nicheGate: true, enabled: true },
+  { id: "reply-building", phrase: `"reply with what you're building"`, nicheGate: true, enabled: true },
+];
+
+export const NICHE_TOKENS = [
+  "saas", "micro-saas", "indie", "indiehacker", "indie hacker", "bootstrap",
+  "solo founder", "solopreneur", "building in public", "buildinpublic",
+  "startup", "founder", "mrr", "shipping", "ship", "product", "app",
+  "side project", "dev", "developer",
+];
+
+/**
+ * The gate for queries whose phrase names no niche. Without it,
+ * `"drop your project"` returns crypto drops and follow trains.
+ */
+export function hasNicheToken(text: string): boolean {
+  const lower = text.toLowerCase();
+  return NICHE_TOKENS.some((token) => lower.includes(token));
+}
+
+export function queryById(id: string): ConnectQuery | undefined {
+  return CONNECT_QUERIES.find((q) => q.id === id);
+}
+
+/** `disabled` comes from settings, so a query added later is on by default. */
+export function activeQueries(disabled: Iterable<string> = []): ConnectQuery[] {
+  const off = new Set(disabled);
+  return CONNECT_QUERIES.filter((q) => q.enabled && !off.has(q.id));
+}
+
+/** A post plus the ids of every query that legitimately surfaced it. */
+export interface MatchedTweet {
+  tweet: Tweet;
+  matchedQueries: string[];
+}
+
+/**
+ * Dedupe by tweet id across every query. A gated query only gets to claim a
+ * post that names a niche, so a post surfaced *only* by gated queries it fails
+ * ends up with no matches and drops out entirely.
+ */
+export function mergeQueryResults(results: { query: ConnectQuery; tweets: Tweet[] }[]): MatchedTweet[] {
+  const merged = new Map<string, MatchedTweet>();
+  for (const { query, tweets } of results) {
+    for (const tweet of tweets) {
+      if (!tweet.id) continue;
+      if (query.nicheGate && !hasNicheToken(tweet.text)) continue;
+      const existing = merged.get(tweet.id);
+      if (existing) {
+        if (!existing.matchedQueries.includes(query.id)) existing.matchedQueries.push(query.id);
+      } else {
+        merged.set(tweet.id, { tweet, matchedQueries: [query.id] });
+      }
+    }
+  }
+  return [...merged.values()];
+}
+
+/**
+ * Some accounts run this bait several times a day and would otherwise flood the
+ * feed. One post per author, the newest one.
+ */
+export function newestPerAuthor(matches: MatchedTweet[]): MatchedTweet[] {
+  const byAuthor = new Map<string, MatchedTweet>();
+  for (const m of matches) {
+    const handle = m.tweet.author.userName.toLowerCase();
+    const incumbent = byAuthor.get(handle);
+    if (!incumbent || tweetTimeMs(m.tweet.createdAt) > tweetTimeMs(incumbent.tweet.createdAt)) {
+      byAuthor.set(handle, m);
+    }
+  }
+  return [...byAuthor.values()];
+}

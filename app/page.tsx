@@ -54,6 +54,7 @@ export default function Page() {
           endpoint="/api/feed/connect"
           scope="connect"
           useFollowerCache
+          useQuerySet
           dailyTarget={25}
           emptyText="no fresh connect posts that pass the filters."
         />

@@ -31,6 +31,16 @@ export interface FeedItem {
   parentText?: string;
   /** Tab 2 only: fewer than 4 words or pure emoji -> one candidate is plenty. */
   lowValue?: boolean;
+  /** Tab 1 only: which of the connect queries surfaced this post. */
+  matchedQueries?: string[];
+}
+
+/** Tab 1: one line per query after a refresh, so dead queries are visible. */
+export interface QueryStat {
+  id: string;
+  fetched: number;
+  kept: number;
+  error?: string;
 }
 
 export interface Candidate {
@@ -69,6 +79,8 @@ export interface Settings {
   autoDraft: boolean;
   /** Tab 3: hide list posts that are themselves replies. */
   originalsOnly: boolean;
+  /** Tab 1: connect query ids switched off. Stored as the off-list so new queries default on. */
+  disabledQueries: string[];
 }
 
 export interface ApiError {

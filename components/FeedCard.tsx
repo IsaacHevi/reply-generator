@@ -131,6 +131,13 @@ export default function FeedCard({
               <Pill tone="violet">low value — one-word reply is fine</Pill>
             </div>
           )}
+          {item.matchedQueries && item.matchedQueries.length > 0 && (
+            <div className="mt-1 flex flex-wrap gap-1">
+              {item.matchedQueries.map((q) => (
+                <Pill key={q}>{q}</Pill>
+              ))}
+            </div>
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <AgeBadge createdAt={tweet.createdAt} large={emphasizeAge} />

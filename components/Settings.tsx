@@ -1,12 +1,22 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { DEFAULT_SETTINGS, exportAll, getHistory, getSettings, importAll, saveSettings } from "@/lib/store";
+import {
+  DEFAULT_SETTINGS,
+  exportAll,
+  getHistory,
+  getSettings,
+  importAll,
+  saveSettings,
+  setQueryEnabled,
+} from "@/lib/store";
 import { getFollowerCache, lastSyncedLabel, syncFollowers } from "@/lib/followers";
+import { CONNECT_QUERIES } from "@/lib/queries";
 
 export default function SettingsPanel({ onClose }: { onClose: () => void }) {
   const [maxPages, setMaxPages] = useState(DEFAULT_SETTINGS.maxPages);
   const [autoDraft, setAutoDraft] = useState(DEFAULT_SETTINGS.autoDraft);
+  const [disabledQueries, setDisabledQueries] = useState<string[]>([]);
   const [historyCount, setHistoryCount] = useState(0);
   const [note, setNote] = useState<string | null>(null);
   const [followers, setFollowers] = useState({ count: 0, synced: "never" });
@@ -18,9 +28,14 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
     const s = getSettings();
     setMaxPages(s.maxPages);
     setAutoDraft(s.autoDraft);
+    setDisabledQueries(s.disabledQueries);
     setHistoryCount(getHistory().length);
     readFollowerCache();
   }, []);
+
+  function toggleQuery(id: string, enabled: boolean) {
+    setDisabledQueries(setQueryEnabled(id, enabled).disabledQueries);
+  }
 
   function readFollowerCache() {
     const cache = getFollowerCache();
@@ -65,7 +80,7 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
     <div className="fixed inset-0 z-50 flex items-start justify-center bg-black/70 p-8" onClick={onClose}>
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md rounded-xl border border-white/10 bg-neutral-900 p-5"
+        className="max-h-full w-full max-w-md overflow-y-auto rounded-xl border border-white/10 bg-neutral-900 p-5"
       >
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-medium">Settings</h2>
@@ -92,7 +107,8 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
               />
             </label>
             <p className="mt-1 text-xs text-neutral-600">
-              each page is an api call. start at 1 when testing a new query — credits are real.
+              each page is an api call. start at 1 when testing a new query — credits are real. connect
+              ignores this: it runs one page per query.
             </p>
           </div>
 
@@ -112,6 +128,45 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
             <p className="mt-1 text-xs text-neutral-600">
               off means every card is a click. the rest always wait for "Draft replies" or "Draft next 10".
             </p>
+          </div>
+
+          <div>
+            <p className="text-neutral-300">
+              connect queries
+              <span className="ml-2 font-mono text-xs text-neutral-500">
+                {CONNECT_QUERIES.length - disabledQueries.length}/{CONNECT_QUERIES.length} on
+              </span>
+            </p>
+            <p className="mt-1 text-xs text-neutral-600">
+              one search each, one page each. switch off the ones that stop producing — the per-query
+              breakdown under refresh tells you which.
+            </p>
+            <div className="mt-2 space-y-1">
+              {CONNECT_QUERIES.map((q) => {
+                const on = !disabledQueries.includes(q.id);
+                return (
+                  <label key={q.id} className="flex items-center gap-2 text-xs">
+                    <input
+                      type="checkbox"
+                      checked={on}
+                      onChange={(e) => toggleQuery(q.id, e.target.checked)}
+                      className="h-3.5 w-3.5 shrink-0 accent-white"
+                    />
+                    <span className={`shrink-0 font-mono ${on ? "text-neutral-400" : "text-neutral-600"}`}>
+                      {q.id}
+                    </span>
+                    <span className={`min-w-0 truncate ${on ? "text-neutral-300" : "text-neutral-600"}`}>
+                      {q.phrase}
+                    </span>
+                    {q.nicheGate && (
+                      <span className="ml-auto shrink-0 text-[10px] text-neutral-600" title="post must name a niche">
+                        gated
+                      </span>
+                    )}
+                  </label>
+                );
+              })}
+            </div>
           </div>
 
           <div>

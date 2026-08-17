@@ -6,13 +6,15 @@ const WHO = `@${IDENTITY.handle} is a solo dev building ${IDENTITY.product} — 
 
 /* ---------- tab 1: connect ---------- */
 
-export const CONNECT_SYSTEM = `You write short replies for @${IDENTITY.handle}, a solo dev building ${IDENTITY.product} — ${IDENTITY.productOneLiner} He's replying to "let's connect" style posts where someone lists niches they want to connect with.
+export const CONNECT_SYSTEM = `You write short replies for @${IDENTITY.handle}, a solo dev building ${IDENTITY.product} — ${IDENTITY.productOneLiner} He's replying to "let's connect" style posts. Some of them list niches the poster wants to connect with. Many don't — they just ask people to reply, or say nothing about niches at all.
 
-The reply does one job: signal that he's in the SaaS / indie hacking / solo dev bucket the poster named, so they follow back. It is friendly and low-effort, not a pitch.
+The reply does one job: signal that he's in the SaaS / indie hacking / solo dev bucket, so they follow back. It is friendly and low-effort, not a pitch.
 
 Rules:
 - one line, under 140 characters
-- mirror the specific niches the poster actually listed. if they said "SaaS and building in public", say those. don't claim niches they didn't ask for.
+- mirror only the niches the poster actually listed. if they said "SaaS and building in public", say those and nothing else.
+- if the poster listed no niches, claim SaaS and building in public, and nothing else. do not invent what they were asking for.
+- never claim web3, crypto, design, trading, NFTs, or any other niche he isn't in — not even when the poster lists it. skipping a niche they named is always better than claiming one he doesn't work in.
 - if the post asks what you're working on ("drop what you're building", "tell me your project"), name ${IDENTITY.product} in a handful of words and optionally tag @${IDENTITY.brandHandle}. Otherwise don't mention it at all.
 - never include a link
 - use their first name if it's obvious from the display name, otherwise no name

@@ -15,13 +15,17 @@ import {
   usedToday,
   usedTodayTotal,
 } from "@/lib/store";
-import type { FeedItem, TabId } from "@/lib/types";
+import type { FeedItem, QueryStat, TabId } from "@/lib/types";
 
 interface Funnel {
   fetched?: number;
+  unique?: number;
   qualifying?: number;
   alreadyFollow?: number;
+  duplicateAuthors?: number;
   followerCacheOk?: boolean;
+  queriesRun?: number;
+  queriesFailed?: number;
   unanswered?: number;
   notMyThread?: number;
   inWindow?: number;
@@ -46,6 +50,8 @@ interface Props {
   resetKey?: string;
   /** Tab 1: drop authors who already follow me. */
   useFollowerCache?: boolean;
+  /** Tab 1: send the enabled connect queries and show the per-query breakdown. */
+  useQuerySet?: boolean;
   /** Tab 2: cache which conversation roots are my own posts. */
   useRootChecks?: boolean;
   /** Tab 3: let me see what the "originals only" filter is hiding. */
@@ -67,6 +73,7 @@ export default function Feed({
   dailyTarget,
   resetKey,
   useFollowerCache,
+  useQuerySet,
   useRootChecks,
   showOriginalsToggle,
 }: Props) {
@@ -74,6 +81,7 @@ export default function Feed({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [funnel, setFunnel] = useState<Funnel | null>(null);
+  const [queryStats, setQueryStats] = useState<QueryStat[] | null>(null);
   const [oldestFirst, setOldestFirst] = useState(false);
   const [originalsOnly, setOriginalsOnly] = useState(true);
   const [count, setCount] = useState(0);
@@ -101,6 +109,7 @@ export default function Feed({
   useEffect(() => {
     setItems([]);
     setFunnel(null);
+    setQueryStats(null);
     setError(null);
     setHasRun(false);
   }, [resetKey]);
@@ -122,6 +131,7 @@ export default function Feed({
           body.followers = [...followerSet()];
           body.followerCacheOk = status.ok;
         }
+        if (useQuerySet) body.disabledQueries = getSettings().disabledQueries;
         if (useRootChecks) body.rootChecks = getRootChecks();
         if (showOriginalsToggle) body.originalsOnly = overrides?.originalsOnly ?? originalsOnly;
 
@@ -140,6 +150,7 @@ export default function Feed({
 
         setItems(data.items ?? []);
         setFunnel(data.funnel ?? null);
+        setQueryStats(data.queryStats ?? null);
         setDraftThrough(getSettings().autoDraft ? AUTO_DRAFT_COUNT : 0);
         setHasRun(true);
         syncCounters();
@@ -157,6 +168,7 @@ export default function Feed({
       JSON.stringify(extraBody ?? {}),
       syncCounters,
       useFollowerCache,
+      useQuerySet,
       useRootChecks,
       showOriginalsToggle,
       originalsOnly,
@@ -237,6 +249,22 @@ export default function Feed({
         <p className="mb-3 font-mono text-[11px] text-neutral-600">{describeFunnel(tab, funnel)}</p>
       )}
 
+      {queryStats && queryStats.length > 0 && (
+        <p className="mb-3 font-mono text-[11px] leading-relaxed text-neutral-600">
+          {queryStats.map((s, i) => (
+            <span key={s.id}>
+              {i > 0 && <span className="text-neutral-700"> · </span>}
+              <span
+                title={s.error ?? undefined}
+                className={s.error ? "text-red-400" : s.kept > 0 ? "text-neutral-400" : undefined}
+              >
+                {s.error ? `${s.id}: failed` : `${s.id}: ${s.fetched} → ${s.kept} kept`}
+              </span>
+            </span>
+          ))}
+        </p>
+      )}
+
       {useFollowerCache && !followerCacheOk && (
         <div className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">
           follower cache unavailable — results may include people who already follow you. rebuild it in
@@ -288,8 +316,11 @@ export default function Feed({
 /** One line telling me which filter ate the feed. */
 function describeFunnel(tab: TabId, f: Funnel): string {
   if (tab === "connect") {
-    const parts = [`${f.qualifying ?? 0} found`];
+    const parts = [`${f.queriesRun ?? 0} queries`];
+    if (f.queriesFailed) parts.push(`${f.queriesFailed} failed`);
+    parts.push(`${f.fetched ?? 0} results`, `${f.unique ?? 0} unique`, `${f.qualifying ?? 0} found`);
     if (f.followerCacheOk) parts.push(`${f.alreadyFollow ?? 0} already follow you`);
+    if (f.duplicateAuthors) parts.push(`${f.duplicateAuthors} same author`);
     parts.push(`${f.shown ?? 0} shown`);
     return parts.join(", ");
   }
