@@ -17,6 +17,8 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
   const [maxPages, setMaxPages] = useState(DEFAULT_SETTINGS.maxPages);
   const [autoDraft, setAutoDraft] = useState(DEFAULT_SETTINGS.autoDraft);
   const [disabledQueries, setDisabledQueries] = useState<string[]>([]);
+  const [requireBlueCheck, setRequireBlueCheck] = useState(DEFAULT_SETTINGS.requireBlueCheck);
+  const [minFollowers, setMinFollowers] = useState(DEFAULT_SETTINGS.minFollowers);
   const [historyCount, setHistoryCount] = useState(0);
   const [note, setNote] = useState<string | null>(null);
   const [followers, setFollowers] = useState({ count: 0, synced: "never" });
@@ -29,6 +31,8 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
     setMaxPages(s.maxPages);
     setAutoDraft(s.autoDraft);
     setDisabledQueries(s.disabledQueries);
+    setRequireBlueCheck(s.requireBlueCheck);
+    setMinFollowers(s.minFollowers);
     setHistoryCount(getHistory().length);
     readFollowerCache();
   }, []);
@@ -167,6 +171,42 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
                 );
               })}
             </div>
+          </div>
+
+          <div>
+            <p className="text-neutral-300">connect author filters</p>
+            <p className="mt-1 text-xs text-neutral-600">
+              both off by default — cards show the badge and the follower count instead, and tag an author
+              with neither as low signal. turn them back on if the feed fills up with noise.
+            </p>
+            <label className="mt-2 flex items-center gap-2 text-neutral-300">
+              <input
+                type="checkbox"
+                checked={requireBlueCheck}
+                onChange={(e) => {
+                  setRequireBlueCheck(e.target.checked);
+                  saveSettings({ requireBlueCheck: e.target.checked });
+                }}
+                className="h-4 w-4 accent-white"
+              />
+              require a blue check
+            </label>
+            <label className="mt-2 block text-neutral-300">
+              minimum followers
+              <input
+                type="number"
+                min={0}
+                step={10}
+                value={minFollowers}
+                onChange={(e) => {
+                  const v = Math.max(0, Math.floor(Number(e.target.value) || 0));
+                  setMinFollowers(v);
+                  saveSettings({ minFollowers: v });
+                }}
+                className="ml-3 w-20 rounded-md border border-white/10 bg-black/40 px-2 py-1 outline-none focus:border-white/30"
+              />
+            </label>
+            <p className="mt-1 text-xs text-neutral-600">0 means no floor. connect only.</p>
           </div>
 
           <div>

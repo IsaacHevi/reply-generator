@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { X_HANDLE } from "@/lib/identity";
-import { activeQueries, mergeQueryResults, newestPerAuthor } from "@/lib/queries";
+import { activeQueries, isLowSignal, mergeQueryResults, newestPerAuthor } from "@/lib/queries";
 import type { ConnectQuery } from "@/lib/queries";
 import { advancedSearch, repliedToIds, sinceTime } from "@/lib/twitterapi";
 import { sinceSec, tweetTimeMs, withinHours } from "@/lib/time";
@@ -9,7 +9,7 @@ import type { FeedItem, QueryStat, Tweet } from "@/lib/types";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-const FEED_CAP = 25;
+const FEED_CAP = 40;
 const WINDOW_HOURS = 24;
 /**
  * One page (20 results) per query. Sixteen queries is ~320 results a refresh,
@@ -71,6 +71,12 @@ export async function POST(req: Request) {
     const dismissed = new Set<string>(body?.dismissed ?? []);
     const disabledQueries: string[] = Array.isArray(body?.disabledQueries) ? body.disabledQueries : [];
 
+    // Both used to be hard-coded (blue check required, >50 followers). They live
+    // in settings now and default to off, so a search that dries up can have them
+    // back without a rebuild.
+    const requireBlueCheck = Boolean(body?.requireBlueCheck);
+    const minFollowers = Math.max(0, Number(body?.minFollowers) || 0);
+
     // Sent by the client because the follower cache lives in localStorage.
     const followers = new Set<string>(
       (Array.isArray(body?.followers) ? body.followers : []).map((f: string) => String(f).toLowerCase()),
@@ -93,8 +99,8 @@ export async function POST(req: Request) {
 
     // The operators are a hint. The object is the truth.
     const qualifying = deduped
-      .filter((m) => m.tweet.author.isBlueVerified)
-      .filter((m) => m.tweet.author.followers > 50)
+      .filter((m) => !requireBlueCheck || m.tweet.author.isBlueVerified)
+      .filter((m) => m.tweet.author.followers >= minFollowers)
       .filter((m) => withinHours(m.tweet.createdAt, WINDOW_HOURS))
       .filter((m) => !m.tweet.isReply && !m.tweet.isRetweet)
       .filter((m) => m.tweet.author.userName.toLowerCase() !== X_HANDLE.toLowerCase())
@@ -135,6 +141,8 @@ export async function POST(req: Request) {
       alreadyFollow: qualifying.length - kept.length,
       duplicateAuthors: kept.length - oncePerAuthor.length,
       shown: items.length,
+      // Not a filter — just how many of the shown cards carry the amber tag.
+      lowSignal: items.filter((i) => isLowSignal(i.tweet.author)).length,
       followerCacheOk,
       queriesRun: queries.length,
       queriesFailed: queryStats.filter((s) => s.error).length,
@@ -142,10 +150,15 @@ export async function POST(req: Request) {
     console.log(
       `connect: ${funnel.queriesRun} queries → fetched ${funnel.fetched} → unique ${funnel.unique} → passing filters ${
         funnel.qualifying
-      } → already follow ${funnel.alreadyFollow} → same author ${funnel.duplicateAuthors} → SHOWN ${funnel.shown}${
-        followerCacheOk ? "" : " (follower cache unavailable)"
-      }`,
+      } → already follow ${funnel.alreadyFollow} → same author ${funnel.duplicateAuthors} → SHOWN ${funnel.shown} (${
+        funnel.lowSignal
+      } low signal)${followerCacheOk ? "" : " (follower cache unavailable)"}`,
     );
+    if (requireBlueCheck || minFollowers > 0) {
+      console.log(
+        `connect: author gate on — ${requireBlueCheck ? "blue check required" : "any verification"}, min ${minFollowers} followers`,
+      );
+    }
     console.log(
       `connect: ${queryStats
         .map((s) => (s.error ? `${s.id}: failed` : `${s.id}: ${s.fetched} → ${s.kept} kept`))

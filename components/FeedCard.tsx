@@ -1,7 +1,16 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AgeBadge, Pill, SimilarityBadge, VerifiedBadge, formatFollowers } from "./badges";
+import {
+  AgeBadge,
+  NoCheckDot,
+  Pill,
+  SimilarityBadge,
+  VerifiedBadge,
+  formatAccountAge,
+  formatFollowers,
+} from "./badges";
+import { isLowSignal } from "@/lib/queries";
 import { tweetUrl } from "@/lib/twitterapi";
 import { HISTORY_DEPTH } from "@/lib/dedupe";
 import { addHistory, allRecentReplyTexts } from "@/lib/store";
@@ -32,6 +41,9 @@ export default function FeedCard({
   onCopied,
 }: Props) {
   const { tweet } = item;
+  // The verified/follower filters are gone, so the card carries the signal instead.
+  const lowSignal = isLowSignal(tweet.author);
+  const accountAge = formatAccountAge(tweet.author.createdAt);
   const [candidates, setCandidates] = useState<Candidate[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -115,10 +127,23 @@ export default function FeedCard({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="truncate font-medium text-neutral-100">{tweet.author.name}</span>
-            {tweet.author.isBlueVerified && <VerifiedBadge />}
+            {tweet.author.isBlueVerified ? <VerifiedBadge /> : <NoCheckDot />}
             <span className="truncate text-sm text-neutral-500">@{tweet.author.userName}</span>
             <span className="text-sm text-neutral-600">·</span>
             <span className="text-sm text-neutral-500">{formatFollowers(tweet.author.followers)} followers</span>
+            {accountAge && (
+              <>
+                <span className="text-sm text-neutral-600">·</span>
+                <span title={tweet.author.createdAt} className="text-sm text-neutral-500">
+                  {accountAge}
+                </span>
+              </>
+            )}
+            {lowSignal && (
+              <Pill tone="amber" title="under 50 followers and no blue check">
+                low signal
+              </Pill>
+            )}
             {followerCheckUnverified && (
               <span
                 title="couldn't check whether they already follow you"

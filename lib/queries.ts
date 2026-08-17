@@ -6,7 +6,7 @@
 // Extension included so `node --experimental-strip-types` can resolve this
 // module directly from scratch/queries.test.ts.
 import { tweetTimeMs } from "./time.ts";
-import type { Tweet } from "./types";
+import type { Tweet, TweetAuthor } from "./types";
 
 export type ConnectQuery = {
   id: string;
@@ -53,6 +53,17 @@ export const NICHE_TOKENS = [
 export function hasNicheToken(text: string): boolean {
   const lower = text.toLowerCase();
   return NICHE_TOKENS.some((token) => lower.includes(token));
+}
+
+/**
+ * The old hard filters (blue check, >50 followers) are settings now, both off by
+ * default. Where they used to drop a post, the card tags it instead: an author
+ * with neither is worth seeing, just worth seeing labelled.
+ */
+export const LOW_SIGNAL_FOLLOWERS = 50;
+
+export function isLowSignal(author: Pick<TweetAuthor, "followers" | "isBlueVerified">): boolean {
+  return !author.isBlueVerified && author.followers < LOW_SIGNAL_FOLLOWERS;
 }
 
 export function queryById(id: string): ConnectQuery | undefined {

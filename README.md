@@ -57,7 +57,7 @@ Every fetch and every draft costs money, so:
   ignores it — it runs one page per query, sixteen queries, ~320 results.
   Watchlist ignores it too and pages until 50 posts qualify or the 12h window
   runs out, whichever comes first, with a hard stop at 25 pages.
-- The connect feed is hard-capped at 25 posts, and the header warns past 100
+- The connect feed is hard-capped at 40 posts, and the header warns past 100
   copies in a day. Volume is what triggers throttling, not wording.
 - **Every refresh prints its funnel** to the server console and shows a one-line
   version above the feed, so you can see which filter ate the results.
@@ -88,10 +88,17 @@ Results merge in this order: dedupe by tweet id (each post keeps a
 `matchedQueries` list, shown as tags on the card) → **niche gate**, where a
 query with `nicheGate: true` only gets to claim a post whose text names a niche
 from `NICHE_TOKENS`, because `"drop your project"` otherwise pulls in crypto and
-follow trains → the usual filters (verified, >50 followers, 24h, not already
-following you, not dismissed, not already replied to) → **one post per author**,
-newest, since some accounts run this bait several times a day → newest-first,
-capped at 25.
+follow trains → the usual filters (24h, not already following you, not dismissed,
+not already replied to) → **one post per author**, newest, since some accounts
+run this bait several times a day → newest-first, capped at 40.
+
+The verified and `>50 followers` filters are **off**. A small account replying
+early is worth more than a big one replying late, so the information stays on
+the card instead: blue check or a grey ring, follower count, account age or join
+month, and an amber **low signal** tag when the author has under 50 followers
+*and* no check. Both filters live in Settings as a checkbox and a number field
+(`requireBlueCheck: false`, `minFollowers: 0`) and can go back on without a
+rebuild. Sorting is always newest-first, never by follower count.
 
 Every refresh prints a per-query breakdown (`lc-saas: 20 → 3 kept · algo-hey:
 12 → 5 kept`) above the feed. After a week that tells you which queries are
@@ -124,9 +131,11 @@ positive there is exactly the bug being fixed.
 
 X disabled `since:` / `until:`. The client uses `since_time:<unix>` /
 `until_time:<unix>` in **seconds**, inline in the query string — never as
-separate params. Search operators are treated as a hint; every filter
-(verified, follower count, age, replies, retweets) is re-applied to the returned
-objects, which are the authority.
+separate params. Search operators are treated as a hint; every filter (age,
+replies, retweets, and the optional verified / follower floor) is re-applied to
+the returned objects, which are the authority. Nothing filters by verification
+server-side — no `filter:blue_verified` in any query — because that would drop
+posts silently, before the funnel could count them.
 
 Param naming is inconsistent across endpoints and the errors are unhelpful when
 you get it wrong: `/twitter/list/tweets` wants **`listId`**, `/twitter/list/members`

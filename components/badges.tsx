@@ -1,6 +1,6 @@
 "use client";
 
-import { ageBucket, relativeAge } from "@/lib/time";
+import { ageBucket, relativeAge, tweetTimeMs } from "@/lib/time";
 
 const AGE_STYLE: Record<string, string> = {
   fresh: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
@@ -45,17 +45,53 @@ export function VerifiedBadge() {
   );
 }
 
-export function Pill({ children, tone = "neutral" }: { children: React.ReactNode; tone?: "neutral" | "violet" | "amber" }) {
+/** Stands where the blue check would be, so "no badge" reads as a fact, not an omission. */
+export function NoCheckDot() {
+  return (
+    <span
+      title="no blue check"
+      aria-label="not verified"
+      className="inline-block h-3 w-3 shrink-0 rounded-full border border-neutral-600"
+    />
+  );
+}
+
+export function Pill({
+  children,
+  tone = "neutral",
+  title,
+}: {
+  children: React.ReactNode;
+  tone?: "neutral" | "violet" | "amber";
+  title?: string;
+}) {
   const styles = {
     neutral: "bg-white/5 text-neutral-400",
     violet: "bg-violet-500/15 text-violet-300",
     amber: "bg-amber-500/15 text-amber-300",
   }[tone];
-  return <span className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] ${styles}`}>{children}</span>;
+  return (
+    <span title={title} className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] ${styles}`}>
+      {children}
+    </span>
+  );
 }
 
 export function formatFollowers(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 10_000 ? 0 : 1)}K`;
   return String(n);
+}
+
+/**
+ * Age for young accounts, join month for settled ones — a three-week-old account
+ * is the thing worth spotting. Null when the endpoint didn't return a date.
+ */
+export function formatAccountAge(createdAt?: string): string | null {
+  const t = tweetTimeMs(createdAt ?? "");
+  if (!t) return null;
+  const days = Math.floor((Date.now() - t) / 86_400_000);
+  if (days < 0) return null;
+  if (days < 90) return `${days}d old`;
+  return `joined ${new Date(t).toLocaleDateString("en-US", { month: "short", year: "numeric" })}`;
 }

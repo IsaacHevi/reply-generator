@@ -14,6 +14,8 @@ export const DEFAULT_SETTINGS: Settings = {
   autoDraft: true,
   originalsOnly: true,
   disabledQueries: [],
+  requireBlueCheck: false,
+  minFollowers: 0,
 };
 
 function read<T>(key: string, fallback: T): T {
@@ -163,6 +165,8 @@ export function getSettings(): Settings {
     ...DEFAULT_SETTINGS,
     ...stored,
     disabledQueries: Array.isArray(stored.disabledQueries) ? stored.disabledQueries : [],
+    minFollowers: Math.max(0, Number(stored.minFollowers) || 0),
+    requireBlueCheck: Boolean(stored.requireBlueCheck),
   };
 }
 

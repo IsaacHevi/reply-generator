@@ -2,6 +2,7 @@ import {
   CONNECT_QUERIES,
   activeQueries,
   hasNicheToken,
+  isLowSignal,
   mergeQueryResults,
   newestPerAuthor,
 } from "../lib/queries.ts";
@@ -74,6 +75,12 @@ check("handle casing doesn't split an author", newestPerAuthor([
   { tweet: tweet("9", "a", "Spammer", 10), matchedQueries: ["a"] },
   { tweet: tweet("10", "b", "spammer", 5), matchedQueries: ["a"] },
 ]).length === 1);
+
+console.log("low signal tag:");
+check("no check and few followers is low signal", isLowSignal({ followers: 12, isBlueVerified: false }));
+check("a blue check is never low signal", !isLowSignal({ followers: 3, isBlueVerified: true }));
+check("50+ followers is never low signal", !isLowSignal({ followers: 50, isBlueVerified: false }));
+check("49 followers and no check is low signal", isLowSignal({ followers: 49, isBlueVerified: false }));
 
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

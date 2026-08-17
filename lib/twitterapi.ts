@@ -38,6 +38,8 @@ function normalizeAuthor(a: any): TweetAuthor {
     isBlueVerified: Boolean(a?.isBlueVerified ?? a?.isVerified ?? a?.verified ?? false),
     description: a?.description ?? "",
     profilePicture: a?.profilePicture ?? a?.profile_image_url_https ?? undefined,
+    // Account creation. Not every endpoint returns it, so the card treats it as optional.
+    createdAt: a?.createdAt ?? a?.created_at ?? undefined,
   };
 }
 

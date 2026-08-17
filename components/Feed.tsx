@@ -34,6 +34,7 @@ interface Funnel {
   repliesHidden?: number;
   notDismissed?: number;
   shown?: number;
+  lowSignal?: number;
 }
 
 interface Props {
@@ -131,7 +132,12 @@ export default function Feed({
           body.followers = [...followerSet()];
           body.followerCacheOk = status.ok;
         }
-        if (useQuerySet) body.disabledQueries = getSettings().disabledQueries;
+        if (useQuerySet) {
+          const s = getSettings();
+          body.disabledQueries = s.disabledQueries;
+          body.requireBlueCheck = s.requireBlueCheck;
+          body.minFollowers = s.minFollowers;
+        }
         if (useRootChecks) body.rootChecks = getRootChecks();
         if (showOriginalsToggle) body.originalsOnly = overrides?.originalsOnly ?? originalsOnly;
 
@@ -322,6 +328,7 @@ function describeFunnel(tab: TabId, f: Funnel): string {
     if (f.followerCacheOk) parts.push(`${f.alreadyFollow ?? 0} already follow you`);
     if (f.duplicateAuthors) parts.push(`${f.duplicateAuthors} same author`);
     parts.push(`${f.shown ?? 0} shown`);
+    if (f.lowSignal) parts.push(`${f.lowSignal} low signal`);
     return parts.join(", ");
   }
   if (tab === "replies") {
