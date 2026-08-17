@@ -56,8 +56,8 @@ export function hasNicheToken(text: string): boolean {
 }
 
 /**
- * The old hard filters (blue check, >50 followers) are settings now, both off by
- * default. Where they used to drop a post, the card tags it instead: an author
+ * Nothing filters on the blue check or the follower count any more, at any
+ * layer. Where they used to drop a post, the card tags it instead: an author
  * with neither is worth seeing, just worth seeing labelled.
  */
 export const LOW_SIGNAL_FOLLOWERS = 50;
@@ -86,22 +86,36 @@ export interface MatchedTweet {
  * Dedupe by tweet id across every query. A gated query only gets to claim a
  * post that names a niche, so a post surfaced *only* by gated queries it fails
  * ends up with no matches and drops out entirely.
+ *
+ * `keepGateRejects` keeps those unclaimed posts in the list with an empty
+ * `matchedQueries`, so the caller can count the niche gate as its own step in
+ * the funnel instead of having it disappear inside the dedupe. Filter them back
+ * out with `passesNicheGate`.
  */
-export function mergeQueryResults(results: { query: ConnectQuery; tweets: Tweet[] }[]): MatchedTweet[] {
+export function mergeQueryResults(
+  results: { query: ConnectQuery; tweets: Tweet[] }[],
+  { keepGateRejects = false }: { keepGateRejects?: boolean } = {},
+): MatchedTweet[] {
   const merged = new Map<string, MatchedTweet>();
   for (const { query, tweets } of results) {
     for (const tweet of tweets) {
       if (!tweet.id) continue;
-      if (query.nicheGate && !hasNicheToken(tweet.text)) continue;
+      const claims = !query.nicheGate || hasNicheToken(tweet.text);
+      if (!claims && !keepGateRejects) continue;
       const existing = merged.get(tweet.id);
       if (existing) {
-        if (!existing.matchedQueries.includes(query.id)) existing.matchedQueries.push(query.id);
+        if (claims && !existing.matchedQueries.includes(query.id)) existing.matchedQueries.push(query.id);
       } else {
-        merged.set(tweet.id, { tweet, matchedQueries: [query.id] });
+        merged.set(tweet.id, { tweet, matchedQueries: claims ? [query.id] : [] });
       }
     }
   }
   return [...merged.values()];
+}
+
+/** False only for a post every query that surfaced it was gated on and rejected. */
+export function passesNicheGate(m: MatchedTweet): boolean {
+  return m.matchedQueries.length > 0;
 }
 
 /**

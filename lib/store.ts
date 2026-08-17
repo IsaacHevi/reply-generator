@@ -14,9 +14,14 @@ export const DEFAULT_SETTINGS: Settings = {
   autoDraft: true,
   originalsOnly: true,
   disabledQueries: [],
-  requireBlueCheck: false,
-  minFollowers: 0,
 };
+
+/**
+ * Settings that no longer exist. They were author filters on tab 1 and they are
+ * gone, so a value left in someone's stored settings must never come back — it
+ * is stripped on read and dropped on the next write.
+ */
+const RETIRED_SETTINGS = ["requireBlueCheck", "minFollowers"] as const;
 
 function read<T>(key: string, fallback: T): T {
   if (typeof window === "undefined") return fallback;
@@ -161,12 +166,11 @@ export function renameList(id: string, label: string): ListEntry[] {
 
 export function getSettings(): Settings {
   const stored = read<Partial<Settings>>(K.settings, {});
+  for (const key of RETIRED_SETTINGS) delete (stored as Record<string, unknown>)[key];
   return {
     ...DEFAULT_SETTINGS,
     ...stored,
     disabledQueries: Array.isArray(stored.disabledQueries) ? stored.disabledQueries : [],
-    minFollowers: Math.max(0, Number(stored.minFollowers) || 0),
-    requireBlueCheck: Boolean(stored.requireBlueCheck),
   };
 }
 
@@ -178,8 +182,10 @@ export function setQueryEnabled(id: string, enabled: boolean): Settings {
   return saveSettings({ disabledQueries: [...off] });
 }
 
+/** An old backup can carry retired keys in `patch`, so strip there too. */
 export function saveSettings(patch: Partial<Settings>): Settings {
   const next = { ...getSettings(), ...patch };
+  for (const key of RETIRED_SETTINGS) delete (next as Record<string, unknown>)[key];
   write(K.settings, next);
   return next;
 }

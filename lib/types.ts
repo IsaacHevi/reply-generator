@@ -83,10 +83,6 @@ export interface Settings {
   originalsOnly: boolean;
   /** Tab 1: connect query ids switched off. Stored as the off-list so new queries default on. */
   disabledQueries: string[];
-  /** Tab 1: was a hard filter. Off by default — the card shows the badge instead. */
-  requireBlueCheck: boolean;
-  /** Tab 1: was a hard `> 50`. 0 by default — the card shows the count instead. */
-  minFollowers: number;
 }
 
 export interface ApiError {

@@ -20,8 +20,9 @@ import type { FeedItem, QueryStat, TabId } from "@/lib/types";
 interface Funnel {
   fetched?: number;
   unique?: number;
-  qualifying?: number;
-  alreadyFollow?: number;
+  onNiche?: number;
+  notFollowing?: number;
+  notReplied?: number;
   duplicateAuthors?: number;
   followerCacheOk?: boolean;
   queriesRun?: number;
@@ -132,12 +133,7 @@ export default function Feed({
           body.followers = [...followerSet()];
           body.followerCacheOk = status.ok;
         }
-        if (useQuerySet) {
-          const s = getSettings();
-          body.disabledQueries = s.disabledQueries;
-          body.requireBlueCheck = s.requireBlueCheck;
-          body.minFollowers = s.minFollowers;
-        }
+        if (useQuerySet) body.disabledQueries = getSettings().disabledQueries;
         if (useRootChecks) body.rootChecks = getRootChecks();
         if (showOriginalsToggle) body.originalsOnly = overrides?.originalsOnly ?? originalsOnly;
 
@@ -322,14 +318,19 @@ export default function Feed({
 /** One line telling me which filter ate the feed. */
 function describeFunnel(tab: TabId, f: Funnel): string {
   if (tab === "connect") {
-    const parts = [`${f.queriesRun ?? 0} queries`];
-    if (f.queriesFailed) parts.push(`${f.queriesFailed} failed`);
-    parts.push(`${f.fetched ?? 0} results`, `${f.unique ?? 0} unique`, `${f.qualifying ?? 0} found`);
-    if (f.followerCacheOk) parts.push(`${f.alreadyFollow ?? 0} already follow you`);
-    if (f.duplicateAuthors) parts.push(`${f.duplicateAuthors} same author`);
+    const parts = [
+      `${f.queriesRun ?? 0} queries${f.queriesFailed ? ` (${f.queriesFailed} failed)` : ""}`,
+      `fetched ${f.fetched ?? 0}`,
+      `unique ${f.unique ?? 0}`,
+      `in 24h ${f.inWindow ?? 0}`,
+      `niche gate ${f.onNiche ?? 0}`,
+      `originals ${f.originals ?? 0}`,
+    ];
+    if (f.followerCacheOk) parts.push(`not following you ${f.notFollowing ?? 0}`);
+    parts.push(`not dismissed ${f.notDismissed ?? 0}`, `not replied ${f.notReplied ?? 0}`);
+    if (f.duplicateAuthors) parts.push(`same author −${f.duplicateAuthors}`);
     parts.push(`${f.shown ?? 0} shown`);
-    if (f.lowSignal) parts.push(`${f.lowSignal} low signal`);
-    return parts.join(", ");
+    return parts.join(" → ") + (f.lowSignal ? ` · ${f.lowSignal} low signal` : "");
   }
   if (tab === "replies") {
     return `fetched ${f.fetched ?? 0} → unanswered ${f.unanswered ?? 0} → dropped ${

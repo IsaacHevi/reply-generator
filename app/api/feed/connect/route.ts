@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { X_HANDLE } from "@/lib/identity";
-import { activeQueries, isLowSignal, mergeQueryResults, newestPerAuthor } from "@/lib/queries";
+import { activeQueries, isLowSignal, mergeQueryResults, newestPerAuthor, passesNicheGate } from "@/lib/queries";
 import type { ConnectQuery } from "@/lib/queries";
 import { advancedSearch, repliedToIds, sinceTime } from "@/lib/twitterapi";
 import { sinceSec, tweetTimeMs, withinHours } from "@/lib/time";
@@ -71,12 +71,6 @@ export async function POST(req: Request) {
     const dismissed = new Set<string>(body?.dismissed ?? []);
     const disabledQueries: string[] = Array.isArray(body?.disabledQueries) ? body.disabledQueries : [];
 
-    // Both used to be hard-coded (blue check required, >50 followers). They live
-    // in settings now and default to off, so a search that dries up can have them
-    // back without a rebuild.
-    const requireBlueCheck = Boolean(body?.requireBlueCheck);
-    const minFollowers = Math.max(0, Number(body?.minFollowers) || 0);
-
     // Sent by the client because the follower cache lives in localStorage.
     const followers = new Set<string>(
       (Array.isArray(body?.followers) ? body.followers : []).map((f: string) => String(f).toLowerCase()),
@@ -95,22 +89,23 @@ export async function POST(req: Request) {
     ]);
 
     const fetched = results.reduce((n, r) => n + r.tweets.length, 0);
-    const deduped = mergeQueryResults(results);
+    // Gate rejects are kept here and dropped a step below, so the funnel can
+    // show what the niche gate ate instead of hiding it inside the dedupe.
+    const deduped = mergeQueryResults(results, { keepGateRejects: true });
 
-    // The operators are a hint. The object is the truth.
-    const qualifying = deduped
-      .filter((m) => !requireBlueCheck || m.tweet.author.isBlueVerified)
-      .filter((m) => m.tweet.author.followers >= minFollowers)
-      .filter((m) => withinHours(m.tweet.createdAt, WINDOW_HOURS))
+    // One step per filter, in the order the funnel prints them. Nothing here
+    // looks at the blue check or the follower count — those are card display.
+    const inWindow = deduped.filter((m) => withinHours(m.tweet.createdAt, WINDOW_HOURS));
+    const onNiche = inWindow.filter(passesNicheGate);
+    const originals = onNiche
       .filter((m) => !m.tweet.isReply && !m.tweet.isRetweet)
-      .filter((m) => m.tweet.author.userName.toLowerCase() !== X_HANDLE.toLowerCase())
-      .filter((m) => !dismissed.has(m.tweet.id))
-      .filter((m) => !alreadyReplied.has(m.tweet.id));
-
+      .filter((m) => m.tweet.author.userName.toLowerCase() !== X_HANDLE.toLowerCase());
     // No point replying to claim the niche at someone who already follows me.
-    const kept = followerCacheOk
-      ? qualifying.filter((m) => !followers.has(m.tweet.author.userName.toLowerCase()))
-      : qualifying;
+    const notFollowing = followerCacheOk
+      ? originals.filter((m) => !followers.has(m.tweet.author.userName.toLowerCase()))
+      : originals;
+    const notDismissed = notFollowing.filter((m) => !dismissed.has(m.tweet.id));
+    const kept = notDismissed.filter((m) => !alreadyReplied.has(m.tweet.id));
 
     const oncePerAuthor = newestPerAuthor(kept);
 
@@ -137,8 +132,12 @@ export async function POST(req: Request) {
     const funnel = {
       fetched,
       unique: deduped.length,
-      qualifying: qualifying.length,
-      alreadyFollow: qualifying.length - kept.length,
+      inWindow: inWindow.length,
+      onNiche: onNiche.length,
+      originals: originals.length,
+      notFollowing: notFollowing.length,
+      notDismissed: notDismissed.length,
+      notReplied: kept.length,
       duplicateAuthors: kept.length - oncePerAuthor.length,
       shown: items.length,
       // Not a filter — just how many of the shown cards carry the amber tag.
@@ -147,18 +146,27 @@ export async function POST(req: Request) {
       queriesRun: queries.length,
       queriesFailed: queryStats.filter((s) => s.error).length,
     };
+    // Every step, with the drop from the step before it, so a refresh that comes
+    // back thin says which filter ate it.
+    const step = (label: string, n: number, prev: number) =>
+      `${label} ${n}${n < prev ? ` (−${prev - n})` : ""}`;
     console.log(
-      `connect: ${funnel.queriesRun} queries → fetched ${funnel.fetched} → unique ${funnel.unique} → passing filters ${
-        funnel.qualifying
-      } → already follow ${funnel.alreadyFollow} → same author ${funnel.duplicateAuthors} → SHOWN ${funnel.shown} (${
-        funnel.lowSignal
-      } low signal)${followerCacheOk ? "" : " (follower cache unavailable)"}`,
+      [
+        `connect: ${funnel.queriesRun} queries`,
+        `fetched ${funnel.fetched}`,
+        step("unique", funnel.unique, funnel.fetched),
+        step("in 24h", funnel.inWindow, funnel.unique),
+        step("niche gate", funnel.onNiche, funnel.inWindow),
+        step("originals", funnel.originals, funnel.onNiche),
+        followerCacheOk
+          ? step("not already following", funnel.notFollowing, funnel.originals)
+          : "not already following ? (follower cache unavailable)",
+        step("not dismissed", funnel.notDismissed, funnel.notFollowing),
+        step("not already replied", funnel.notReplied, funnel.notDismissed),
+        step("one per author", oncePerAuthor.length, funnel.notReplied),
+        `SHOWN ${funnel.shown}${oncePerAuthor.length > FEED_CAP ? ` (capped at ${FEED_CAP})` : ""}`,
+      ].join(" → ") + ` · ${funnel.lowSignal} low signal`,
     );
-    if (requireBlueCheck || minFollowers > 0) {
-      console.log(
-        `connect: author gate on — ${requireBlueCheck ? "blue check required" : "any verification"}, min ${minFollowers} followers`,
-      );
-    }
     console.log(
       `connect: ${queryStats
         .map((s) => (s.error ? `${s.id}: failed` : `${s.id}: ${s.fetched} → ${s.kept} kept`))

@@ -5,6 +5,7 @@ import {
   isLowSignal,
   mergeQueryResults,
   newestPerAuthor,
+  passesNicheGate,
 } from "../lib/queries.ts";
 import type { ConnectQuery } from "../lib/queries.ts";
 import type { Tweet } from "../lib/types.ts";
@@ -62,6 +63,15 @@ const mixed = mergeQueryResults([
   { query: q("open", false), tweets: [offNiche] },
 ]);
 check("an ungated query can still claim a post the gate rejected", mixed.length === 1 && mixed[0].matchedQueries.join(",") === "open", JSON.stringify(mixed.map((m) => m.matchedQueries)));
+
+const withRejects = mergeQueryResults(
+  [{ query: q("gated", true), tweets: [tweet("3", "drop your project 🚀 gm"), tweet("4", "drop your project, I ship SaaS")] }],
+  { keepGateRejects: true },
+);
+check("keepGateRejects keeps the rejected post", withRejects.length === 2, String(withRejects.length));
+check("the rejected post is the one with no queries", !passesNicheGate(withRejects.find((m) => m.tweet.id === "3")!));
+check("the on-niche post still passes", passesNicheGate(withRejects.find((m) => m.tweet.id === "4")!));
+check("filtering by the gate matches the default merge", withRejects.filter(passesNicheGate).length === gated.length);
 
 console.log("one per author:");
 const spam = newestPerAuthor([

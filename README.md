@@ -88,21 +88,34 @@ Results merge in this order: dedupe by tweet id (each post keeps a
 `matchedQueries` list, shown as tags on the card) → **niche gate**, where a
 query with `nicheGate: true` only gets to claim a post whose text names a niche
 from `NICHE_TOKENS`, because `"drop your project"` otherwise pulls in crypto and
-follow trains → the usual filters (24h, not already following you, not dismissed,
-not already replied to) → **one post per author**, newest, since some accounts
-run this bait several times a day → newest-first, capped at 40.
+follow trains → the usual filters (24h, originals only, not already following
+you, not dismissed, not already replied to) → **one post per author**, newest,
+since some accounts run this bait several times a day → newest-first, capped
+at 40.
 
-The verified and `>50 followers` filters are **off**. A small account replying
-early is worth more than a big one replying late, so the information stays on
-the card instead: blue check or a grey ring, follower count, account age or join
-month, and an amber **low signal** tag when the author has under 50 followers
-*and* no check. Both filters live in Settings as a checkbox and a number field
-(`requireBlueCheck: false`, `minFollowers: 0`) and can go back on without a
-rebuild. Sorting is always newest-first, never by follower count.
+The verified and `>50 followers` filters are **gone** — not toggles, deleted. A
+small account replying early is worth more than a big one replying late, so the
+information stays on the card instead: blue check or a grey ring, follower
+count, account age or join month, and an amber **low signal** tag when the
+author has under 50 followers *and* no check. All four are display only and
+nothing anywhere filters on them. Sorting is always newest-first, never by
+follower count.
 
-Every refresh prints a per-query breakdown (`lc-saas: 20 → 3 kept · algo-hey:
-12 → 5 kept`) above the feed. After a week that tells you which queries are
-worth keeping; Settings has a checkbox per query to switch off the rest.
+Every refresh logs the whole funnel to the server console, one step per filter
+with the drop from the step before it, so a thin refresh says which filter ate
+it:
+
+```
+connect: 16 queries → fetched 293 → unique 210 (−83) → in 24h 188 (−22)
+→ niche gate 141 (−47) → originals 139 (−2) → not already following 96 (−43)
+→ not dismissed 91 (−5) → not already replied 84 (−7) → one per author 71 (−13)
+→ SHOWN 40 (capped at 40) · 9 low signal
+```
+
+A shorter version of the same line renders above the feed, followed by a
+per-query breakdown (`lc-saas: 20 → 3 kept · algo-hey: 12 → 5 kept`). After a
+week that tells you which queries are worth keeping; Settings has a checkbox
+per query to switch off the rest.
 
 ## Follower cache (tab 1)
 
@@ -132,10 +145,11 @@ positive there is exactly the bug being fixed.
 X disabled `since:` / `until:`. The client uses `since_time:<unix>` /
 `until_time:<unix>` in **seconds**, inline in the query string — never as
 separate params. Search operators are treated as a hint; every filter (age,
-replies, retweets, and the optional verified / follower floor) is re-applied to
-the returned objects, which are the authority. Nothing filters by verification
-server-side — no `filter:blue_verified` in any query — because that would drop
-posts silently, before the funnel could count them.
+replies, retweets) is re-applied to the returned objects, which are the
+authority. Nothing filters by verification or follower count at all now — no
+`filter:blue_verified` or `is:verified` in any query, and no author gate in the
+route — because a server-side operator drops posts silently, before the funnel
+could count them.
 
 Param naming is inconsistent across endpoints and the errors are unhelpful when
 you get it wrong: `/twitter/list/tweets` wants **`listId`**, `/twitter/list/members`
