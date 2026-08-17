@@ -1,6 +1,13 @@
 import { NextResponse } from "next/server";
 import { X_HANDLE } from "@/lib/identity";
-import { activeQueries, isLowSignal, mergeQueryResults, newestPerAuthor, passesNicheGate } from "@/lib/queries";
+import {
+  LOW_SIGNAL_FOLLOWERS,
+  activeQueries,
+  isLowSignal,
+  mergeQueryResults,
+  newestPerAuthor,
+  passesNicheGate,
+} from "@/lib/queries";
 import type { ConnectQuery } from "@/lib/queries";
 import { advancedSearch, repliedToIds, sinceTime } from "@/lib/twitterapi";
 import { sinceSec, tweetTimeMs, withinHours } from "@/lib/time";
@@ -146,6 +153,21 @@ export async function POST(req: Request) {
       queriesRun: queries.length,
       queriesFailed: queryStats.filter((s) => s.error).length,
     };
+    // Who the *search* returned, before anything of ours touched it, next to who
+    // survived to the feed. If the first pair is already ~0, no filter here is
+    // the reason the feed looks verified — X never returned anyone else, and the
+    // fix is the queries, not this route.
+    const mix = (label: string, ms: { tweet: Tweet }[]) =>
+      `${label} ${ms.length}: ${ms.filter((m) => !m.tweet.author.isBlueVerified).length} no check, ${
+        ms.filter((m) => m.tweet.author.followers < LOW_SIGNAL_FOLLOWERS).length
+      } under ${LOW_SIGNAL_FOLLOWERS} followers`;
+    console.log(
+      `connect: author mix — ${mix("of unique", deduped)} · ${mix(
+        "of shown",
+        items.map((i) => ({ tweet: i.tweet })),
+      )}`,
+    );
+
     // Every step, with the drop from the step before it, so a refresh that comes
     // back thin says which filter ate it.
     const step = (label: string, n: number, prev: number) =>
