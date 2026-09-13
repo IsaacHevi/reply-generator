@@ -11,12 +11,14 @@ import {
   setQueryEnabled,
 } from "@/lib/store";
 import { getFollowerCache, lastSyncedLabel, syncFollowers } from "@/lib/followers";
-import { CONNECT_QUERIES } from "@/lib/queries";
+import { PROFILES, PROFILE_LIST } from "@/lib/connect-profiles";
+import type { ProfileId } from "@/lib/connect-profiles";
 
 export default function SettingsPanel({ onClose }: { onClose: () => void }) {
   const [maxPages, setMaxPages] = useState(DEFAULT_SETTINGS.maxPages);
   const [autoDraft, setAutoDraft] = useState(DEFAULT_SETTINGS.autoDraft);
   const [disabledQueries, setDisabledQueries] = useState<string[]>([]);
+  const [queryProfile, setQueryProfile] = useState<ProfileId>("saas");
   const [historyCount, setHistoryCount] = useState(0);
   const [note, setNote] = useState<string | null>(null);
   const [followers, setFollowers] = useState({ count: 0, synced: "never" });
@@ -131,18 +133,31 @@ export default function SettingsPanel({ onClose }: { onClose: () => void }) {
           </div>
 
           <div>
-            <p className="text-neutral-300">
-              connect queries
-              <span className="ml-2 font-mono text-xs text-neutral-500">
-                {CONNECT_QUERIES.length - disabledQueries.length}/{CONNECT_QUERIES.length} on
-              </span>
-            </p>
-            <p className="mt-1 text-xs text-neutral-600">
+            <p className="text-neutral-300">connect queries</p>
+            <div className="mt-2 flex gap-1 rounded-lg border border-white/10 bg-black/30 p-1">
+              {PROFILE_LIST.map((p) => (
+                <button
+                  key={p.id}
+                  onClick={() => setQueryProfile(p.id)}
+                  className={`flex-1 rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+                    queryProfile === p.id
+                      ? "bg-white/10 text-neutral-100"
+                      : "text-neutral-500 hover:text-neutral-300"
+                  }`}
+                >
+                  {p.label}
+                  <span className="ml-1.5 font-mono text-[10px] text-neutral-500">
+                    {p.queries.filter((q) => !disabledQueries.includes(q.id)).length}/{p.queries.length}
+                  </span>
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-xs text-neutral-600">
               one search each, one page each. switch off the ones that stop producing — the per-query
               breakdown under refresh tells you which.
             </p>
             <div className="mt-2 space-y-1">
-              {CONNECT_QUERIES.map((q) => {
+              {PROFILES[queryProfile].queries.map((q) => {
                 const on = !disabledQueries.includes(q.id);
                 return (
                   <label key={q.id} className="flex items-center gap-2 text-xs">

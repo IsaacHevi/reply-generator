@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { generateArray } from "@/lib/anthropic";
 import {
+  AISEARCH_SYSTEM,
   CONNECT_SYSTEM,
   REPLIES_SYSTEM,
   REPLIES_SYSTEM_LOW_VALUE,
   WATCHLIST_SYSTEM,
+  aisearchUser,
   connectUser,
   repliesUser,
   watchlistUser,
@@ -43,6 +45,8 @@ function promptFor(tab: TabId, item: FeedItem, history: string[]) {
   switch (tab) {
     case "connect":
       return { system: CONNECT_SYSTEM, user: connectUser(item, history) };
+    case "aisearch":
+      return { system: AISEARCH_SYSTEM, user: aisearchUser(item, history) };
     case "replies":
       return {
         system: item.lowValue ? REPLIES_SYSTEM_LOW_VALUE : REPLIES_SYSTEM,
