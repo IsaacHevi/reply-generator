@@ -30,15 +30,13 @@ Deploy: push to Vercel, mirror the three env vars in project settings.
 |---|---|
 | `lib/identity.ts` | who I am. injected into every system prompt |
 | `lib/voice.ts` | voice rules, appended to every system prompt |
-| `lib/prompts.ts` | the four system prompts + user message builders |
+| `lib/prompts.ts` | the three system prompts + user message builders |
 | `lib/twitterapi.ts` | twitterapi.io client, pagination, field normalization |
 | `lib/anthropic.ts` | JSON-array generation with one parse retry |
 | `lib/dedupe.ts` | trigram fingerprint, Jaccard, opening check |
 | `lib/followers.ts` | cached follower set, incremental sync |
-| `lib/queries.ts` | the connect engine: query type, niche gate, merge rules, tab 1's query set |
-| `lib/connect-profiles.ts` | the two connect profiles — queries, niche tokens, claim order, caps |
+| `lib/queries.ts` | tab 1's connect query set, niche gate, merge rules |
 | `lib/store.ts` | localStorage: history, dismissed, lists, root checks, settings |
-| `components/ConnectTab.tsx` | both connect tabs, from one profile config |
 | `app/api/feed/*` | one route per tab, filters applied server-side |
 | `app/api/generate` | prompt → candidates → dedupe → maybe regenerate |
 
@@ -77,54 +75,6 @@ close is **shown flagged amber, not dropped** — you decide. Every candidate
 carries a `sim` badge, green or amber.
 
 The last 40 used replies also go into the prompt as shapes to avoid.
-
-## Two connect tabs, one engine
-
-**Connect** and **AI Search** are the same code pointed at two niches. Every
-filter, the follower cache, the 24h window, one-post-per-author, the dedupe
-engine, the feed cap, the daily counter and the funnel log are shared. What
-differs lives in `lib/connect-profiles.ts`: the query set, the niche token list,
-the claim order, and the feed cap. Adding a third niche means adding an entry
-there, not a second component.
-
-The route is one route — `POST /api/feed/connect?profile=saas|aisearch`. The
-parameter defaults to `saas`, so tab 1's behaviour is exactly what it was.
-
-`saas` claims solo dev / SaaS / building in public. `aisearch` claims getting
-B2B SaaS cited by ChatGPT, Perplexity and AI Overviews, and runs nine queries:
-three measured over a week (`"looking to connect" SEO`, `"let's connect" SEO`,
-`"let's connect" marketing SEO`) and six untested ones left on so they
-accumulate per-query counts. Six phrases that measured at zero across a full
-week (`AEO`, `"AI visibility"`, `"LLM SEO"`, `"AI search"`, `SEO marketers`,
-`GEO`) are deliberately excluded — don't add them back.
-
-`aisearch` gates on `seo`, `marketing`, `growth`, `content` and
-`programmatic seo` on top of the SaaS token list. Those tokens are **per
-profile**, not global: adding them to `NICHE_TOKENS` would widen tab 1's gate,
-which is exactly what the two-profile split exists to avoid.
-
-### Cross-tab rules
-
-The two query sets overlap, and a post listing "SaaS, AI, SEO, building in
-public" surfaces in both. It is allowed to appear in both — it's a choice of
-angle, not two opportunities — and the card carries an **also in Connect** /
-**also in AI Search** tag so you can see that.
-
-**One reply per post, globally.** The replied-set is derived from history across
-every tab and sent to the route on each refresh, so the moment you copy a reply
-in either tab that post drops out of the other tab's next refresh. That is what
-stops two different pitches going to the same person.
-
-Everything else is per tab. Dismissed ids, the daily counter, and the
-**anti-repeat window** are keyed off the tab id. The per-tab dedupe window is
-deliberate: the two tabs produce different vocabulary, and comparing across both
-would reject good replies for overlapping on words like "connect" and
-"building".
-
-The AI Search tab is thin — call it five to fifteen qualifying posts a day
-before filters. That's a property of the niche, not a bug to fix by loosening
-filters. Its per-query counts are logged from day one so dead queries get cut
-against data.
 
 ## The connect query set (tab 1)
 
@@ -165,7 +115,7 @@ connect: 16 queries → fetched 293 → unique 210 (−83) → in 24h 188 (−22
 A shorter version of the same line renders above the feed, followed by a
 per-query breakdown (`lc-saas: 20 → 3 kept · algo-hey: 12 → 5 kept`). After a
 week that tells you which queries are worth keeping; Settings has a checkbox
-per query to switch off the rest, with a profile selector above the list.
+per query to switch off the rest.
 
 ## Follower cache (tab 1)
 
@@ -211,7 +161,6 @@ wants **`list_id`**, `/twitter/user/followers` wants **`userName`**.
 node --experimental-strip-types scratch/logic.test.ts      # dedupe, fences, age, list ids
 node --experimental-strip-types scratch/followers.test.ts  # follower sync, stubbed fetch
 node --experimental-strip-types scratch/queries.test.ts    # niche gate, dedupe, one-per-author
-node --experimental-strip-types scratch/profiles.test.ts   # the two connect profiles, tab 1 untouched
 ```
 
 The network layers are exercised by using the app.

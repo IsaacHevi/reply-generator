@@ -13,7 +13,7 @@ import {
 import { isLowSignal } from "@/lib/queries";
 import { tweetUrl } from "@/lib/twitterapi";
 import { HISTORY_DEPTH } from "@/lib/dedupe";
-import { addHistory, dedupeHistory } from "@/lib/store";
+import { addHistory, allRecentReplyTexts } from "@/lib/store";
 import type { Candidate, FeedItem, TabId } from "@/lib/types";
 
 interface Props {
@@ -63,9 +63,7 @@ export default function FeedCard({
       const res = await fetch("/api/generate", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        // Scoped per tab for the connect profiles: their vocabularies differ,
-        // and comparing across them rejects good replies over shared words.
-        body: JSON.stringify({ tab, item, history: dedupeHistory(tab, HISTORY_DEPTH) }),
+        body: JSON.stringify({ tab, item, history: allRecentReplyTexts(HISTORY_DEPTH) }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -158,16 +156,11 @@ export default function FeedCard({
               <Pill tone="violet">low value — one-word reply is fine</Pill>
             </div>
           )}
-          {((item.matchedQueries && item.matchedQueries.length > 0) || item.alsoIn) && (
+          {item.matchedQueries && item.matchedQueries.length > 0 && (
             <div className="mt-1 flex flex-wrap gap-1">
-              {item.matchedQueries?.map((q) => (
+              {item.matchedQueries.map((q) => (
                 <Pill key={q}>{q}</Pill>
               ))}
-              {item.alsoIn && (
-                <Pill tone="violet" title="this post is in both feeds — pick an angle, reply once">
-                  also in {item.alsoIn}
-                </Pill>
-              )}
             </div>
           )}
         </div>

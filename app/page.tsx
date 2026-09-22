@@ -1,17 +1,15 @@
 "use client";
 
-import { useState } from "react";
-import ConnectTab from "@/components/ConnectTab";
+import { useEffect, useState } from "react";
 import Feed from "@/components/Feed";
 import SettingsPanel from "@/components/Settings";
 import Watchlist from "@/components/Watchlist";
-import { PROFILES } from "@/lib/connect-profiles";
 import { IDENTITY } from "@/lib/identity";
+import { cleanupAiSearchTab } from "@/lib/store";
 import type { TabId } from "@/lib/types";
 
 const TABS: { id: TabId; label: string }[] = [
-  { id: "connect", label: PROFILES.saas.label },
-  { id: "aisearch", label: PROFILES.aisearch.label },
+  { id: "connect", label: "Connect" },
   { id: "replies", label: "My Replies" },
   { id: "watchlist", label: "Watchlist" },
 ];
@@ -19,6 +17,8 @@ const TABS: { id: TabId; label: string }[] = [
 export default function Page() {
   const [tab, setTab] = useState<TabId>("connect");
   const [settingsOpen, setSettingsOpen] = useState(false);
+
+  useEffect(() => cleanupAiSearchTab(), []);
 
   return (
     <main className="mx-auto max-w-3xl px-4 pb-24">
@@ -51,9 +51,17 @@ export default function Page() {
         ))}
       </nav>
 
-      {tab === "connect" && <ConnectTab profile={PROFILES.saas} />}
-
-      {tab === "aisearch" && <ConnectTab profile={PROFILES.aisearch} />}
+      {tab === "connect" && (
+        <Feed
+          tab="connect"
+          endpoint="/api/feed/connect"
+          scope="connect"
+          useFollowerCache
+          useQuerySet
+          dailyTarget={25}
+          emptyText="no fresh connect posts that pass the filters."
+        />
+      )}
 
       {tab === "replies" && (
         <Feed

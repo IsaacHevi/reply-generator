@@ -7,19 +7,14 @@ import { ensureFollowersFresh, followerSet } from "@/lib/followers";
 import {
   dismiss,
   getDismissed,
-  getLastFeed,
   getRootChecks,
   getSettings,
   mergeRootChecks,
   saveSettings,
-  setLastFeed,
   usedParentIds,
   usedToday,
   usedTodayTotal,
 } from "@/lib/store";
-import { otherProfile } from "@/lib/connect-profiles";
-import type { ConnectProfile } from "@/lib/connect-profiles";
-import { isConnectTab } from "@/lib/types";
 import type { FeedItem, QueryStat, TabId } from "@/lib/types";
 
 interface Funnel {
@@ -59,11 +54,6 @@ interface Props {
   useFollowerCache?: boolean;
   /** Tab 1: send the enabled connect queries and show the per-query breakdown. */
   useQuerySet?: boolean;
-  /**
-   * Connect tabs: which profile this feed is running. Drives the shared
-   * replied-set that is sent to the route, and the "also in …" tag.
-   */
-  connectProfile?: ConnectProfile;
   /** Tab 2: cache which conversation roots are my own posts. */
   useRootChecks?: boolean;
   /** Tab 3: let me see what the "originals only" filter is hiding. */
@@ -88,7 +78,6 @@ export default function Feed({
   useQuerySet,
   useRootChecks,
   showOriginalsToggle,
-  connectProfile,
 }: Props) {
   const [items, setItems] = useState<FeedItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -145,9 +134,6 @@ export default function Feed({
           body.followerCacheOk = status.ok;
         }
         if (useQuerySet) body.disabledQueries = getSettings().disabledQueries;
-        // One reply per post, globally. A post replied to in the other connect
-        // tab is spent, whichever angle it was replied with.
-        if (connectProfile) body.replied = [...usedParentIds()];
         if (useRootChecks) body.rootChecks = getRootChecks();
         if (showOriginalsToggle) body.originalsOnly = overrides?.originalsOnly ?? originalsOnly;
 
@@ -164,19 +150,7 @@ export default function Feed({
 
         if (useRootChecks && data.rootChecks) mergeRootChecks(data.rootChecks);
 
-        let incoming: FeedItem[] = data.items ?? [];
-        if (connectProfile) {
-          // The two query sets overlap. A post in both feeds is a choice of
-          // angle, not two opportunities, so say so on the card.
-          const twin = otherProfile(connectProfile.id);
-          const alsoThere = getLastFeed(twin.id);
-          incoming = incoming.map((i) =>
-            alsoThere.has(i.tweet.id) ? { ...i, alsoIn: twin.label } : i,
-          );
-          setLastFeed(connectProfile.id, incoming.map((i) => i.tweet.id));
-        }
-
-        setItems(incoming);
+        setItems(data.items ?? []);
         setFunnel(data.funnel ?? null);
         setQueryStats(data.queryStats ?? null);
         setDraftThrough(getSettings().autoDraft ? AUTO_DRAFT_COUNT : 0);
@@ -200,7 +174,6 @@ export default function Feed({
       useRootChecks,
       showOriginalsToggle,
       originalsOnly,
-      connectProfile,
     ],
   );
 
@@ -344,7 +317,7 @@ export default function Feed({
 
 /** One line telling me which filter ate the feed. */
 function describeFunnel(tab: TabId, f: Funnel): string {
-  if (isConnectTab(tab)) {
+  if (tab === "connect") {
     const parts = [
       `${f.queriesRun ?? 0} queries${f.queriesFailed ? ` (${f.queriesFailed} failed)` : ""}`,
       `fetched ${f.fetched ?? 0}`,

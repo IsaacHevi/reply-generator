@@ -1,4 +1,3 @@
-import { isConnectTab } from "./types";
 import type { HistoryEntry, ListEntry, Settings, TabId } from "./types";
 
 const K = {
@@ -7,7 +6,6 @@ const K = {
   lists: "rg:lists",
   settings: "rg:settings",
   rootCheck: "rg:rootcheck",
-  lastFeed: "rg:lastfeed",
 } as const;
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -67,18 +65,6 @@ export function allRecentReplyTexts(limit: number): string[] {
     .map((h) => h.text);
 }
 
-/**
- * What the anti-repeat engine compares a candidate against.
- *
- * The two connect profiles get their own window. They produce different
- * vocabulary, and running the similarity check across both would reject good
- * AI-search replies for overlapping with tab 1 on words like "connect" and
- * "building". Every other tab still compares against everything.
- */
-export function dedupeHistory(tab: TabId, limit: number): string[] {
-  return isConnectTab(tab) ? recentReplyTexts(tab, limit) : allRecentReplyTexts(limit);
-}
-
 export function addHistory(entry: Omit<HistoryEntry, "id" | "usedAt">): HistoryEntry {
   const full: HistoryEntry = {
     ...entry,
@@ -103,33 +89,9 @@ export function usedTodayTotal(): number {
   return getHistory().filter((h) => h.usedAt >= t).length;
 }
 
-/**
- * The shared replied-set: every post that already has a copied reply, from any
- * tab. Cards render dimmed off it, and the connect route is sent it so that
- * copying a reply in one profile drops the post out of the other profile's next
- * refresh. One reply per post, globally — that is the rule that stops two
- * different pitches going to the same person.
- *
- * Derived from history rather than stored beside it, so it can't drift and an
- * existing install needs no migration to pick it up.
- */
+/** Which parent posts already have a copied reply, so cards can render dimmed. */
 export function usedParentIds(): Set<string> {
   return new Set(getHistory().map((h) => h.parentId));
-}
-
-/* ---------- last feed per profile (the "also in …" tag) ---------- */
-
-/**
- * The ids a profile showed on its last refresh. The two query sets overlap, and
- * a post in both feeds is one choice of angle, not two opportunities — so each
- * tab tags what the other one is also showing.
- */
-export function getLastFeed(profileId: string): Set<string> {
-  return new Set(read<string[]>(`${K.lastFeed}:${profileId}`, []));
-}
-
-export function setLastFeed(profileId: string, ids: string[]): void {
-  write(`${K.lastFeed}:${profileId}`, ids);
 }
 
 /* ---------- dismissed ---------- */
@@ -212,7 +174,7 @@ export function getSettings(): Settings {
   };
 }
 
-/** Connect tabs: flip one query on or off. Ids are unique across both profiles. */
+/** Tab 1: flip one connect query on or off. */
 export function setQueryEnabled(id: string, enabled: boolean): Settings {
   const off = new Set(getSettings().disabledQueries);
   if (enabled) off.delete(id);
@@ -226,6 +188,35 @@ export function saveSettings(patch: Partial<Settings>): Settings {
   for (const key of RETIRED_SETTINGS) delete (next as Record<string, unknown>)[key];
   write(K.settings, next);
   return next;
+}
+
+/* ---------- cleanup after the AI search tab was removed ---------- */
+
+/**
+ * The AI search tab is gone. Reply history is kept whole, "aisearch" entries
+ * included: the replied-set and the dedupe window read all of history, so a
+ * post replied to there is still spent and its reply text still blocks repeats.
+ * Only the state that tab alone owned is dropped. Safe to run on every load.
+ */
+export function cleanupAiSearchTab(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.removeItem("rg:lastfeed:saas");
+    window.localStorage.removeItem("rg:lastfeed:aisearch");
+  } catch {
+    // Private mode. Nothing to clean.
+  }
+
+  const dismissed = read<DismissedMap>(K.dismissed, {});
+  if ("aisearch" in dismissed) {
+    delete dismissed.aisearch;
+    write(K.dismissed, dismissed);
+  }
+
+  const off = getSettings().disabledQueries;
+  if (off.some((id) => id.startsWith("ai-"))) {
+    saveSettings({ disabledQueries: off.filter((id) => !id.startsWith("ai-")) });
+  }
 }
 
 /* ---------- export / import ---------- */

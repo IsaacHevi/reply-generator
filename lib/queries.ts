@@ -1,9 +1,6 @@
 /**
  * Tab 1 used to be one search for `"let's connect" SaaS`. One query means one
  * shape of post; these are the sixteen shapes the bait actually comes in.
- *
- * This file is the engine plus the SaaS query set. The second connect profile
- * lives in lib/connect-profiles.ts and runs through the same functions.
  */
 
 // Extension included so `node --experimental-strip-types` can resolve this
@@ -52,13 +49,10 @@ export const NICHE_TOKENS = [
 /**
  * The gate for queries whose phrase names no niche. Without it,
  * `"drop your project"` returns crypto drops and follow trains.
- *
- * The token list is per profile: the AI search profile gates on marketing
- * vocabulary that would widen tab 1's gate if it were added globally.
  */
-export function hasNicheToken(text: string, tokens: readonly string[] = NICHE_TOKENS): boolean {
+export function hasNicheToken(text: string): boolean {
   const lower = text.toLowerCase();
-  return tokens.some((token) => lower.includes(token));
+  return NICHE_TOKENS.some((token) => lower.includes(token));
 }
 
 /**
@@ -72,17 +66,14 @@ export function isLowSignal(author: Pick<TweetAuthor, "followers" | "isBlueVerif
   return !author.isBlueVerified && author.followers < LOW_SIGNAL_FOLLOWERS;
 }
 
-export function queryById(id: string, queries: readonly ConnectQuery[] = CONNECT_QUERIES): ConnectQuery | undefined {
-  return queries.find((q) => q.id === id);
+export function queryById(id: string): ConnectQuery | undefined {
+  return CONNECT_QUERIES.find((q) => q.id === id);
 }
 
 /** `disabled` comes from settings, so a query added later is on by default. */
-export function activeQueries(
-  disabled: Iterable<string> = [],
-  queries: readonly ConnectQuery[] = CONNECT_QUERIES,
-): ConnectQuery[] {
+export function activeQueries(disabled: Iterable<string> = []): ConnectQuery[] {
   const off = new Set(disabled);
-  return queries.filter((q) => q.enabled && !off.has(q.id));
+  return CONNECT_QUERIES.filter((q) => q.enabled && !off.has(q.id));
 }
 
 /** A post plus the ids of every query that legitimately surfaced it. */
@@ -103,16 +94,13 @@ export interface MatchedTweet {
  */
 export function mergeQueryResults(
   results: { query: ConnectQuery; tweets: Tweet[] }[],
-  {
-    keepGateRejects = false,
-    nicheTokens = NICHE_TOKENS,
-  }: { keepGateRejects?: boolean; nicheTokens?: readonly string[] } = {},
+  { keepGateRejects = false }: { keepGateRejects?: boolean } = {},
 ): MatchedTweet[] {
   const merged = new Map<string, MatchedTweet>();
   for (const { query, tweets } of results) {
     for (const tweet of tweets) {
       if (!tweet.id) continue;
-      const claims = !query.nicheGate || hasNicheToken(tweet.text, nicheTokens);
+      const claims = !query.nicheGate || hasNicheToken(tweet.text);
       if (!claims && !keepGateRejects) continue;
       const existing = merged.get(tweet.id);
       if (existing) {

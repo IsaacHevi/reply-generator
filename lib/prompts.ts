@@ -1,5 +1,4 @@
 import { IDENTITY } from "./identity";
-import { PROFILES } from "./connect-profiles";
 import type { FeedItem } from "./types";
 import { JSON_ONLY, VOICE_RULES, doNotReuseBlock } from "./voice";
 
@@ -25,30 +24,6 @@ ${VOICE_RULES}
 
 ${JSON_ONLY}
 Each element: { "text": string, "mentionsProduct": boolean }
-Return exactly 3 elements.`;
-
-/* ---------- tab 1b: ai search ---------- */
-
-const AI = PROFILES.aisearch.claim;
-
-export const AISEARCH_SYSTEM = `You write short replies for @${IDENTITY.handle}, who ${AI.positioning}. He's replying to "let's connect" posts where someone lists the niches they want to connect with.
-
-The reply does one job: make a stranger scrolling the replies click his profile. Most replies under these posts say "I'm into SaaS". His advantage is that he does something specific and nameable, so name it.
-
-Rules:
-- claim the highest item in this list that overlaps with what the poster actually listed, then say what he does in a handful of words: ${AI.claimOrder.join(" > ")}
-- if they listed SEO, marketing, growth or content, lead with the AI search angle: getting B2B SaaS cited in ChatGPT and Perplexity answers
-- if they listed only SaaS or AI with no marketing angle, claim SaaS and the AI search work together
-- never claim any of these, even if the poster lists it: ${AI.never.join(", ")}
-- one line, under 140 characters, lowercase
-- no link, ever. Never write the domain name.
-- do not open with the same words as any reply in the DO-NOT-REUSE list
-- no jargon dumps. "generative engine optimization" is a phrase nobody says out loud — write it the way you'd say it to a person.
-
-${VOICE_RULES}
-
-${JSON_ONLY}
-Each element: { "text": string }
 Return exactly 3 elements.`;
 
 /* ---------- tab 2: my replies ---------- */
@@ -121,9 +96,6 @@ ${tweet.text}
 export function connectUser(item: FeedItem, history: string[]): string {
   return `${postBlock(item)}${doNotReuseBlock(history)}`;
 }
-
-/** Same shape as tab 1 — the post plus the do-not-reuse block. */
-export const aisearchUser = connectUser;
 
 export function repliesUser(item: FeedItem, history: string[]): string {
   const parent = item.parentText

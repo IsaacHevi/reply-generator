@@ -1,10 +1,4 @@
-export type TabId = "connect" | "aisearch" | "replies" | "watchlist";
-
-/** The two connect profiles share one engine; these are their tab ids. */
-export const CONNECT_TABS: TabId[] = ["connect", "aisearch"];
-export function isConnectTab(tab: TabId): boolean {
-  return CONNECT_TABS.includes(tab);
-}
+export type TabId = "connect" | "replies" | "watchlist";
 
 export interface TweetAuthor {
   userName: string;
@@ -39,13 +33,11 @@ export interface FeedItem {
   parentText?: string;
   /** Tab 2 only: fewer than 4 words or pure emoji -> one candidate is plenty. */
   lowValue?: boolean;
-  /** Connect tabs only: which of the connect queries surfaced this post. */
+  /** Tab 1 only: which of the connect queries surfaced this post. */
   matchedQueries?: string[];
-  /** Connect tabs only: label of the other profile when this post is in both feeds. */
-  alsoIn?: string;
 }
 
-/** Connect tabs: one line per query after a refresh, so dead queries are visible. */
+/** Tab 1: one line per query after a refresh, so dead queries are visible. */
 export interface QueryStat {
   id: string;
   fetched: number;
@@ -89,7 +81,7 @@ export interface Settings {
   autoDraft: boolean;
   /** Tab 3: hide list posts that are themselves replies. */
   originalsOnly: boolean;
-  /** Connect tabs: query ids switched off. Stored as the off-list so new queries default on. */
+  /** Tab 1: connect query ids switched off. Stored as the off-list so new queries default on. */
   disabledQueries: string[];
 }
 
