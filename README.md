@@ -34,7 +34,8 @@ Deploy: push to Vercel, mirror the three env vars in project settings.
 | `lib/twitterapi.ts` | twitterapi.io client, pagination, field normalization |
 | `lib/anthropic.ts` | JSON-array generation with one parse retry |
 | `lib/dedupe.ts` | trigram fingerprint, Jaccard, opening check |
-| `lib/followers.ts` | cached follower set, incremental sync |
+| `lib/followers.ts` | cached follower set (usernames + ids), incremental sync |
+| `lib/graph.ts` | Follows tab: following cache, snapshots, the three syncs and views |
 | `lib/queries.ts` | tab 1's connect query set, niche gate, merge rules |
 | `lib/store.ts` | localStorage: history, dismissed, lists, root checks, settings |
 | `app/api/feed/*` | one route per tab, filters applied server-side |
@@ -130,6 +131,37 @@ If the cache is empty or a sync fails, the feed **doesn't silently show
 everyone**: a banner says the check is unavailable and affected cards carry a
 small grey dot.
 
+## Follows tab
+
+Three views over one local cache: who I follow (`rg:graph:followings`) and who
+follows me (the same `rg:followers` tab 1 uses, now storing ids as well).
+Keyed on user id, since usernames change.
+
+- **Opening the tab costs nothing.** Every call is behind a button that shows
+  its estimate: Not following back `~3 calls` (incremental both lists + drift
+  check), All following `~1 call`, Inactive = full sync (~15 calls at ~930
+  following / ~1.7K followers), always behind a confirm.
+- **Not following back** is a set difference. Follower counts only refresh on
+  full sync and are labelled with their age. "I unfollowed" hides a row until a
+  full sync confirms it; "Keep" moves it to a collapsed section
+  (`rg:graph:kept`).
+- **Drift check**: `/twitter/user/info` totals vs cached set sizes. The lists
+  come back ~22 short of the reported follower total (protected / suspended
+  accounts), so the gap at full sync is recorded as the zero point
+  (`rg:graph:drift`) and only movement from it raises the banner.
+- **Inactive (14d)**: full sync appends a `statusesCount` snapshot per account
+  (`rg:graph:activity`, pruned to the latest, the newest one 14+ days older,
+  and anything between from the last 30 days). Equal across 14 days = inactive.
+  Nothing shows until the second full sync two weeks after the first.
+  "Check now instead" is the one-call-per-account bootstrap
+  (`/twitter/user/last_tweets`); it asks first and can be stopped.
+- **All following**: X gives order, not follow dates. Position 1 is the first
+  account followed. Only accounts first seen after the first sync get a
+  `followed ~date`.
+
+An existing `rg:followers` cache has no ids, so Not following back asks for one
+full sync before it shows anything.
+
 ## Which comments count as mine (tab 2)
 
 `to:Isaac_Dev0` returns every reply aimed at you anywhere, including replies to
@@ -161,6 +193,7 @@ wants **`list_id`**, `/twitter/user/followers` wants **`userName`**.
 node --experimental-strip-types scratch/logic.test.ts      # dedupe, fences, age, list ids
 node --experimental-strip-types scratch/followers.test.ts  # follower sync, stubbed fetch
 node --experimental-strip-types scratch/queries.test.ts    # niche gate, dedupe, one-per-author
+node --experimental-strip-types scratch/graph.test.ts      # Follows: syncs, snapshots, inactive, drift
 ```
 
 The network layers are exercised by using the app.

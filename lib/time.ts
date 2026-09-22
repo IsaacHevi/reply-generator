@@ -44,3 +44,19 @@ export function ageBucket(createdAt: string): "fresh" | "normal" | "stale" {
   if (hrs <= 6) return "normal";
   return "stale";
 }
+
+/** "3h ago" for a stored ms timestamp; "never" for 0. */
+export function agoLabel(ms: number): string {
+  if (!ms) return "never";
+  const mins = Math.floor((Date.now() - ms) / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
+}
+
+/** "Sep 8". */
+export function shortDate(ms: number): string {
+  return new Date(ms).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}

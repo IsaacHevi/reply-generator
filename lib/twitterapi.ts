@@ -148,28 +148,97 @@ export async function listMembers(
 }
 
 /**
- * One page of followers, newest first. That ordering is what makes incremental
- * sync possible: once a page contains a name we already have, everything after
- * it is older and therefore already cached.
+ * The fields the Follows tab keeps per account. The list endpoints send
+ * `followers_count` / `statuses_count`; /user/info sends camelCase. Both land here.
  */
-export async function followersPage(
+export interface GraphUser {
+  id: string;
+  userName: string;
+  name: string;
+  followers: number;
+  statusesCount: number;
+}
+
+function normalizeGraphUser(u: any): GraphUser {
+  return {
+    id: String(u?.id ?? u?.id_str ?? ""),
+    userName: String(u?.userName ?? u?.screen_name ?? ""),
+    name: String(u?.name ?? ""),
+    followers: Number(u?.followers ?? u?.followers_count ?? 0) || 0,
+    statusesCount: Number(u?.statusesCount ?? u?.statuses_count ?? 0) || 0,
+  };
+}
+
+export interface UserPage {
+  users: GraphUser[];
+  hasNextPage: boolean;
+  nextCursor: string;
+}
+
+/**
+ * One page of followers or followings, newest first. That ordering is what
+ * makes incremental sync possible: once a page contains an account we already
+ * have, everything after it is older and therefore already cached.
+ */
+export async function userListPage(
+  list: "followers" | "followings",
   userName: string,
   cursor?: string,
   pageSize = 200,
-): Promise<{ usernames: string[]; hasNextPage: boolean; nextCursor: string }> {
-  const raw = await get<any>("/twitter/user/followers", {
+): Promise<UserPage> {
+  const raw = await get<any>(`/twitter/user/${list}`, {
     userName,
     pageSize: String(pageSize),
     cursor,
   });
-  const followers: any[] = Array.isArray(raw?.followers) ? raw.followers : [];
+  const rows: any[] = Array.isArray(raw?.[list]) ? raw[list] : [];
   return {
-    usernames: followers
-      .map((f) => String(f?.userName ?? f?.screen_name ?? "").toLowerCase())
-      .filter(Boolean),
+    users: rows.map(normalizeGraphUser).filter((u) => u.id && u.userName),
     hasNextPage: Boolean(raw?.has_next_page),
     nextCursor: raw?.next_cursor ?? "",
   };
+}
+
+/** Tab 1 matches on lowercase usernames; the Follows tab needs the ids too. */
+export async function followersPage(
+  userName: string,
+  cursor?: string,
+  pageSize = 200,
+): Promise<{ usernames: string[]; ids: string[]; hasNextPage: boolean; nextCursor: string }> {
+  const page = await userListPage("followers", userName, cursor, pageSize);
+  return {
+    usernames: page.users.map((u) => u.userName.toLowerCase()),
+    ids: page.users.map((u) => u.id),
+    hasNextPage: page.hasNextPage,
+    nextCursor: page.nextCursor,
+  };
+}
+
+/** My own totals, for the drift check. One call. */
+export async function userCounts(userName: string): Promise<{ followers: number; following: number }> {
+  const raw = await get<any>("/twitter/user/info", { userName });
+  const d = raw?.data ?? raw ?? {};
+  return {
+    followers: Number(d?.followers ?? d?.followers_count ?? 0) || 0,
+    following: Number(d?.following ?? d?.friends_count ?? 0) || 0,
+  };
+}
+
+/**
+ * Newest post or reply on the first page of someone's timeline, in ms, or 0 if
+ * the page is empty. The pinned tweet comes back separately and is ignored — an
+ * old pin would otherwise read as the latest activity. Max rather than first,
+ * in case the page is not strictly ordered.
+ */
+export async function lastTweetAt(userName: string): Promise<number> {
+  const raw = await get<any>("/twitter/user/last_tweets", { userName, includeReplies: "true" });
+  const tweets: any[] = raw?.data?.tweets ?? raw?.tweets ?? [];
+  let latest = 0;
+  for (const t of Array.isArray(tweets) ? tweets : []) {
+    const ms = Date.parse(t?.createdAt ?? t?.created_at ?? "");
+    if (!Number.isNaN(ms) && ms > latest) latest = ms;
+  }
+  return latest;
 }
 
 /** Used by tab 2 when a conversation root isn't already in the `from:` results. */

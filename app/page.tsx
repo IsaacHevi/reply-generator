@@ -2,20 +2,25 @@
 
 import { useEffect, useState } from "react";
 import Feed from "@/components/Feed";
+import Follows from "@/components/Follows";
 import SettingsPanel from "@/components/Settings";
 import Watchlist from "@/components/Watchlist";
 import { IDENTITY } from "@/lib/identity";
 import { cleanupAiSearchTab } from "@/lib/store";
 import type { TabId } from "@/lib/types";
 
-const TABS: { id: TabId; label: string }[] = [
+/** Follows isn't a reply tab, so it stays out of TabId and the history it keys. */
+type PageTab = TabId | "follows";
+
+const TABS: { id: PageTab; label: string }[] = [
   { id: "connect", label: "Connect" },
   { id: "replies", label: "My Replies" },
   { id: "watchlist", label: "Watchlist" },
+  { id: "follows", label: "Follows" },
 ];
 
 export default function Page() {
-  const [tab, setTab] = useState<TabId>("connect");
+  const [tab, setTab] = useState<PageTab>("connect");
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   useEffect(() => cleanupAiSearchTab(), []);
@@ -75,6 +80,8 @@ export default function Page() {
       )}
 
       {tab === "watchlist" && <Watchlist />}
+
+      {tab === "follows" && <Follows />}
 
       {settingsOpen && <SettingsPanel onClose={() => setSettingsOpen(false)} />}
     </main>
