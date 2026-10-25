@@ -10,10 +10,10 @@ const CONFIG = {
   API_KEY: "new1_fc06bbae3ea542aeb08f002607800102",
 
   // Which account to analyse. No @ sign.
-  USERNAME: "sflorimm",
+  USERNAME: "fidexcode",
 
   // How many posts to keep.
-  TOP: 200,
+  TOP: 100,
 
   // Date range. Format: "YYYY-MM-DD"
   // Leave as "" for no limit.
@@ -37,7 +37,7 @@ const CONFIG = {
   INCLUDE_REPLIES: false,
 
   // Name of the file that gets created.
-  OUTPUT_FILE: "floro-top-posts.md",
+  OUTPUT_FILE: "fidexcode-top-posts.md",
 
 };
 
