@@ -157,6 +157,7 @@ export interface GraphUser {
   name: string;
   followers: number;
   statusesCount: number;
+  createdAt?: string;
 }
 
 function normalizeGraphUser(u: any): GraphUser {
@@ -166,6 +167,7 @@ function normalizeGraphUser(u: any): GraphUser {
     name: String(u?.name ?? ""),
     followers: Number(u?.followers ?? u?.followers_count ?? 0) || 0,
     statusesCount: Number(u?.statusesCount ?? u?.statuses_count ?? 0) || 0,
+    createdAt: u?.createdAt ?? u?.created_at ?? undefined,
   };
 }
 
@@ -224,6 +226,66 @@ export async function userCounts(userName: string): Promise<{ followers: number;
   };
 }
 
+export async function checkFollowRelationship(
+  sourceUserName: string,
+  targetUserName: string,
+): Promise<{ following: boolean; followed_by: boolean }> {
+  const raw = await get<any>("/twitter/user/check_follow_relationship", {
+    source_user_name: sourceUserName,
+    target_user_name: targetUserName,
+  });
+  const d = raw?.data ?? raw ?? {};
+  return {
+    following: Boolean(d?.following),
+    followed_by: Boolean(d?.followed_by),
+  };
+}
+
+export interface UserActivityStatus {
+  status: "ok" | "unavailable";
+  lastActiveAt?: number;
+  tweetsCount?: number;
+  reason?: string;
+}
+
+function parseUnavailableReason(msg: string): string {
+  if (/protect/i.test(msg)) return "protected account";
+  if (/suspend/i.test(msg)) return "suspended";
+  if (/not found|deleted|deactivated/i.test(msg)) return "account deleted / not found";
+  return msg.length > 50 ? msg.slice(0, 50) + "…" : msg;
+}
+
+export async function getUserLastTweets(userName: string): Promise<UserActivityStatus> {
+  try {
+    const raw = await get<any>("/twitter/user/last_tweets", { userName, includeReplies: "true" });
+    if (raw?.error || raw?.status === "error") {
+      const msg = String(raw?.message ?? raw?.error ?? "unavailable");
+      return { status: "unavailable", reason: parseUnavailableReason(msg) };
+    }
+    const tweets: any[] = raw?.data?.tweets ?? raw?.tweets ?? [];
+    let latest = 0;
+    for (const t of Array.isArray(tweets) ? tweets : []) {
+      const ms = Date.parse(t?.createdAt ?? t?.created_at ?? "");
+      if (!Number.isNaN(ms) && ms > latest) latest = ms;
+    }
+    return {
+      status: "ok",
+      lastActiveAt: latest > 0 ? latest : undefined,
+      tweetsCount: tweets.length,
+    };
+  } catch (e: any) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (
+      msg.includes("403") ||
+      msg.includes("404") ||
+      /protect|suspend|not found|deleted|deactivated|unavailable/i.test(msg)
+    ) {
+      return { status: "unavailable", reason: parseUnavailableReason(msg) };
+    }
+    throw e;
+  }
+}
+
 /**
  * Newest post or reply on the first page of someone's timeline, in ms, or 0 if
  * the page is empty. The pinned tweet comes back separately and is ignored — an
@@ -231,14 +293,8 @@ export async function userCounts(userName: string): Promise<{ followers: number;
  * in case the page is not strictly ordered.
  */
 export async function lastTweetAt(userName: string): Promise<number> {
-  const raw = await get<any>("/twitter/user/last_tweets", { userName, includeReplies: "true" });
-  const tweets: any[] = raw?.data?.tweets ?? raw?.tweets ?? [];
-  let latest = 0;
-  for (const t of Array.isArray(tweets) ? tweets : []) {
-    const ms = Date.parse(t?.createdAt ?? t?.created_at ?? "");
-    if (!Number.isNaN(ms) && ms > latest) latest = ms;
-  }
-  return latest;
+  const res = await getUserLastTweets(userName);
+  return res.lastActiveAt ?? 0;
 }
 
 /** Used by tab 2 when a conversation root isn't already in the `from:` results. */

@@ -2,56 +2,50 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatFollowers } from "./badges";
-import { getFollowerCache } from "@/lib/followers";
 import {
-  INACTIVE_DAYS,
-  activeness,
-  allFollowing,
-  checkActivityNow,
-  driftCheck,
-  driftDelta,
-  followerIdsComplete,
-  fullSync,
-  fullSyncCost,
-  getDrift,
-  getActivity,
-  getChecked,
-  getFollowings,
+  cleanupLegacyGraph,
   getHidden,
-  hasCache,
-  inactive,
-  incrementalFollowers,
-  incrementalFollowings,
+  getInactive,
+  getKeeping,
+  getNotBack,
+  getAllFollowing,
   markUnfollowed,
-  notFollowingBack,
+  refreshAllFollowing,
+  refreshInactive,
+  refreshNotBack,
   setKept,
   undoUnfollowed,
 } from "@/lib/graph";
-import type { InactiveRow, Row, SyncOutcome } from "@/lib/graph";
+import type {
+  AllFollowingStorage,
+  AllFollowingUser,
+  FollowsUser,
+  InactiveStorage,
+  InactiveUser,
+  NotBackStorage,
+  NotBackUser,
+  UnavailableUser,
+} from "@/lib/graph";
 import { agoLabel, shortDate } from "@/lib/time";
 
 type SubTab = "notback" | "inactive" | "all";
 
 const SUB_TABS: { id: SubTab; label: string }[] = [
   { id: "notback", label: "Not following back" },
-  { id: "inactive", label: `Inactive (${INACTIVE_DAYS}d)` },
+  { id: "inactive", label: "Inactive (14d)" },
   { id: "all", label: "All following" },
 ];
 
-/**
- * Three views over one local cache. Opening this tab, or switching sub-tabs,
- * reads localStorage and nothing else. The only API calls are behind the
- * Refresh / Full sync buttons, and each says what it costs before it runs.
- */
 export default function Follows() {
   const [sub, setSub] = useState<SubTab>("notback");
-  // Bumped after every sync or local edit, so whichever view is mounted re-reads the cache.
   const [version, setVersion] = useState(0);
   const [mounted, setMounted] = useState(false);
   const bump = () => setVersion((v) => v + 1);
 
-  // localStorage doesn't exist during the server render.
-  useEffect(() => setMounted(true), []);
+  useEffect(() => {
+    cleanupLegacyGraph();
+    setMounted(true);
+  }, []);
 
   return (
     <div>
@@ -71,16 +65,9 @@ export default function Follows() {
 
       {mounted && (
         <>
-          <DriftBanner version={version} onSynced={bump} />
-          {!hasCache() ? (
-            <EmptyState onSynced={bump} />
-          ) : (
-            <>
-              {sub === "notback" && <NotFollowingBackView version={version} onChange={bump} />}
-              {sub === "inactive" && <InactiveView version={version} onChange={bump} />}
-              {sub === "all" && <AllFollowingView version={version} onChange={bump} />}
-            </>
-          )}
+          {sub === "notback" && <NotFollowingBackView version={version} onChange={bump} />}
+          {sub === "inactive" && <InactiveView version={version} onChange={bump} />}
+          {sub === "all" && <AllFollowingView version={version} onChange={bump} />}
         </>
       )}
 
@@ -88,161 +75,57 @@ export default function Follows() {
         <p>Unfollowing happens on X, not here. This app only records it.</p>
         <p>
           Newest-first ordering is how X behaves in practice, not a documented guarantee. If it
-          changes, the All following order and the incremental refresh&apos;s stop point both break.
-          Full sync keeps working regardless.
+          changes, the All following order breaks.
         </p>
       </div>
     </div>
   );
 }
 
-/* ---------- shared pieces ---------- */
+/* ---------- shared UI helpers ---------- */
 
-function outcomeNote(r: SyncOutcome): string {
-  const calls = `${r.calls} call${r.calls === 1 ? "" : "s"}`;
-  if (!r.ok) return `failed after ${calls}: ${r.error}`;
-  const parts = [calls];
-  if (r.newFollowing !== undefined) parts.push(`${r.newFollowing} new following`);
-  if (r.removedFollowing) parts.push(`${r.removedFollowing} no longer followed`);
-  if (r.newFollowers !== undefined) {
-    const n = r.newFollowers;
-    parts.push(n >= 0 ? `${n} new followers` : `${-n} fewer followers`);
-  }
-  if (r.error) parts.push(r.error);
-  return parts.join(" · ");
-}
+const buttonCls =
+  "rounded-md border border-white/10 px-3 py-1.5 text-xs text-neutral-300 hover:border-white/25 disabled:opacity-40";
 
-function Note({ text }: { text: string | null }) {
-  if (!text) return null;
-  const bad = text.startsWith("failed") || text.includes("wasn't");
-  return <p className={`mt-2 text-xs ${bad ? "text-red-400" : "text-emerald-400"}`}>{text}</p>;
-}
+const smallBtn = "rounded px-2 py-1 text-xs text-neutral-400 hover:bg-white/10 hover:text-neutral-200";
 
 function Header({
   title,
   synced,
-  info,
+  reportedLabel,
   children,
 }: {
   title: React.ReactNode;
-  synced: number;
-  info?: string;
-  children: React.ReactNode;
+  synced?: number;
+  reportedLabel?: string;
+  children?: React.ReactNode;
 }) {
   return (
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
       <div>
-        <p className="text-sm text-neutral-200">
-          {title}
-          {info && (
-            <span title={info} className="ml-1.5 cursor-help text-neutral-500">
-              ⓘ
-            </span>
-          )}
+        <p className="text-sm font-medium text-neutral-200">{title}</p>
+        <p className="text-[11px] text-neutral-500">
+          {synced ? `last synced ${agoLabel(synced)}` : "not synced yet"}
+          {reportedLabel && ` · ${reportedLabel}`}
         </p>
-        <p className="text-[11px] text-neutral-500">last synced {agoLabel(synced)}</p>
       </div>
       <div className="flex items-center gap-2">{children}</div>
     </div>
   );
 }
 
-const buttonCls =
-  "rounded-md border border-white/10 px-3 py-1.5 text-xs text-neutral-300 hover:border-white/25 disabled:opacity-40";
-
-/** A button that spends credits, with its estimate on the face. */
-function RefreshButton({
-  cost,
-  run,
-  onDone,
-}: {
-  cost: number;
-  run: () => Promise<SyncOutcome>;
-  onDone: (note: string) => void;
-}) {
-  const [busy, setBusy] = useState(false);
+function AmberBanner({ text }: { text?: string }) {
+  if (!text) return null;
   return (
-    <button
-      disabled={busy}
-      className={buttonCls}
-      onClick={async () => {
-        setBusy(true);
-        try {
-          onDone(outcomeNote(await run()));
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      {busy ? "refreshing…" : `Refresh · ~${cost} call${cost === 1 ? "" : "s"}`}
-    </button>
+    <div className="mb-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+      {text}
+    </div>
   );
 }
 
-/**
- * Full sync always asks first. When nothing says how big the lists are, the
- * first click spends one call to find out, then asks.
- */
-function FullSyncButton({
-  label = "Full sync",
-  onSynced,
-  onNote,
-}: {
-  label?: string;
-  onSynced: () => void;
-  onNote: (note: string) => void;
-}) {
-  // Read on every render: any other sync changes the list sizes it's based on.
-  const cost = fullSyncCost();
-  const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
-
-  async function measure() {
-    setBusy("checking size…");
-    const r = await driftCheck();
-    setBusy(null);
-    if (!r.ok) return onNote(outcomeNote(r));
-    setConfirming(true);
-  }
-
-  async function run() {
-    setConfirming(false);
-    setBusy("syncing…");
-    try {
-      const r = await fullSync();
-      onNote(outcomeNote(r));
-      onSynced();
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  if (busy) return <button disabled className={buttonCls}>{busy}</button>;
-  if (cost === null) {
-    return (
-      <button className={buttonCls} onClick={() => void measure()}>
-        {label} · check size first (1 call)
-      </button>
-    );
-  }
-  if (confirming) {
-    return (
-      <span className="flex items-center gap-1.5 text-xs text-neutral-300">
-        {label} · ~{cost} calls · confirm?
-        <button className="rounded-md bg-white/10 px-2 py-1 font-medium hover:bg-white/20" onClick={() => void run()}>
-          Yes
-        </button>
-        <button className="px-1 text-neutral-500 hover:text-neutral-300" onClick={() => setConfirming(false)}>
-          Cancel
-        </button>
-      </span>
-    );
-  }
-  return (
-    <button className={buttonCls} onClick={() => setConfirming(true)}>
-      {label} · ~{cost} calls
-    </button>
-  );
+function ErrorNote({ text }: { text: string | null }) {
+  if (!text) return null;
+  return <p className="mt-2 text-xs text-red-400">{text}</p>;
 }
 
 function OpenOnX({ userName }: { userName: string }) {
@@ -258,17 +141,13 @@ function OpenOnX({ userName }: { userName: string }) {
   );
 }
 
-function Account({ row, countsAge }: { row: Row; countsAge?: boolean }) {
+function Account({ user }: { user: { name: string; userName: string; followers: number } }) {
   return (
     <div className="min-w-0">
       <p className="truncate text-sm text-neutral-100">
-        {row.user.name || row.user.userName}{" "}
-        <span className="text-neutral-500">@{row.user.userName}</span>
+        {user.name || user.userName} <span className="text-neutral-500">@{user.userName}</span>
       </p>
-      <p className="text-[11px] text-neutral-500">
-        {formatFollowers(row.user.followers)} followers
-        {countsAge && ` · as of ${agoLabel(row.user.countsAsOf)}`}
-      </p>
+      <p className="text-[11px] text-neutral-500">{formatFollowers(user.followers)} followers</p>
     </div>
   );
 }
@@ -281,16 +160,13 @@ function RowShell({ children }: { children: React.ReactNode }) {
   );
 }
 
-const smallBtn = "rounded px-2 py-1 text-xs text-neutral-400 hover:bg-white/10 hover:text-neutral-200";
-
-/** "I unfollowed" with an undo, since the row vanishes on click. */
 function useUnfollow(onChange: () => void) {
-  const [last, setLast] = useState<Row | null>(null);
+  const [last, setLast] = useState<{ id: string; userName: string } | null>(null);
   return {
     last,
-    mark(row: Row) {
-      markUnfollowed(row.id);
-      setLast(row);
+    mark(user: { id: string; userName: string }) {
+      markUnfollowed(user.id);
+      setLast(user);
       onChange();
     },
     undo() {
@@ -302,11 +178,11 @@ function useUnfollow(onChange: () => void) {
   };
 }
 
-function UndoBar({ row, onUndo }: { row: Row | null; onUndo: () => void }) {
-  if (!row) return null;
+function UndoBar({ user, onUndo }: { user: { userName: string } | null; onUndo: () => void }) {
+  if (!user) return null;
   return (
     <p className="mb-2 text-xs text-neutral-400">
-      marked @{row.user.userName} as unfollowed ·{" "}
+      marked @{user.userName} as unfollowed ·{" "}
       <button className="text-sky-400 hover:text-sky-300" onClick={onUndo}>
         undo
       </button>
@@ -314,133 +190,117 @@ function UndoBar({ row, onUndo }: { row: Row | null; onUndo: () => void }) {
   );
 }
 
-/* ---------- top of tab ---------- */
-
-function EmptyState({ onSynced }: { onSynced: () => void }) {
-  const [note, setNote] = useState<string | null>(null);
-  return (
-    <div className="rounded-xl border border-white/10 bg-neutral-900/40 p-6 text-center">
-      <p className="text-sm text-neutral-300">Nothing cached yet.</p>
-      <p className="mt-1 text-xs text-neutral-500">
-        One full sync fetches both lists. After that, all three views read the cache for free.
-      </p>
-      <div className="mt-4 flex justify-center">
-        <FullSyncButton onSynced={onSynced} onNote={setNote} />
-      </div>
-      <Note text={note} />
-    </div>
-  );
+function daysAgo(ms: number): string {
+  const days = Math.floor((Date.now() - ms) / (24 * 3600 * 1000));
+  if (days <= 0) return "today";
+  if (days === 1) return "1 day ago";
+  return `${days} days ago`;
 }
 
-function DriftBanner({ version, onSynced }: { version: number; onSynced: () => void }) {
-  const [note, setNote] = useState<string | null>(null);
-  const delta = useMemo(() => {
-    void version;
-    return driftDelta(getDrift(), {
-      followers: getFollowerCache().usernames.length,
-      following: getFollowings().order.length,
-    });
-  }, [version]);
-
-  if (!delta || !hasCache() || (delta.followers === 0 && delta.following === 0)) {
-    return note ? <Note text={note} /> : null;
-  }
-
-  const lines: string[] = [];
-  if (delta.followers < 0) lines.push(`${-delta.followers} fewer followers than cached — someone unfollowed you.`);
-  if (delta.followers > 0) lines.push(`${delta.followers} more followers than cached — the refresh missed some.`);
-  if (delta.following < 0) lines.push(`${-delta.following} fewer following than cached — you unfollowed someone on X.`);
-  if (delta.following > 0) lines.push(`${delta.following} more following than cached — the refresh missed some.`);
-
-  return (
-    <div className="mb-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-      {lines.map((l) => (
-        <p key={l}>{l}</p>
-      ))}
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <span>Full sync recommended.</span>
-        <FullSyncButton onSynced={onSynced} onNote={setNote} />
-      </div>
-      <Note text={note} />
-    </div>
-  );
-}
-
-/* ---------- sub-tab 1 ---------- */
+/* ---------- Sub-tab 1: Not following back ---------- */
 
 function NotFollowingBackView({ version, onChange }: { version: number; onChange: () => void }) {
   const [sortBy, setSortBy] = useState<"oldest" | "followers">("oldest");
   const [showKept, setShowKept] = useState(false);
-  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [progressNote, setProgressNote] = useState<string | null>(null);
+  const [errorNote, setErrorNote] = useState<string | null>(null);
+
   const unfollow = useUnfollow(onChange);
 
-  const view = useMemo(() => {
+  const data: NotBackStorage | null = useMemo(() => {
     void version;
-    return notFollowingBack();
-  }, [version]);
-  const idsReady = useMemo(() => {
-    void version;
-    return followerIdsComplete();
+    return getNotBack();
   }, [version]);
 
-  const synced = useMemo(() => {
+  const hiddenSet = useMemo(() => {
     void version;
-    const f = getFollowings();
-    return Math.min(Math.max(f.lastIncrementalAt, f.lastFullAt), getFollowerCache().syncedAt);
+    return new Set(getHidden());
   }, [version]);
 
-  const sort = (rows: Row[]) =>
+  const keptSet = useMemo(() => {
+    void version;
+    return new Set(getKeeping());
+  }, [version]);
+
+  async function handleRefresh() {
+    setBusy(true);
+    setErrorNote(null);
+    setProgressNote("Starting refresh…");
+    try {
+      await refreshNotBack((note) => setProgressNote(note));
+      setProgressNote(null);
+      onChange();
+    } catch (e: any) {
+      setProgressNote(null);
+      setErrorNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Cost estimation: ceil(following/200) + ceil(followers/200) + 1 + candidate count
+  const costEstimate = useMemo(() => {
+    if (!data?.counts) return null;
+    const { following, followers, dont } = data.counts;
+    return Math.ceil(following / 200) + Math.ceil(followers / 200) + 1 + dont;
+  }, [data]);
+
+  const visibleRows = useMemo(() => {
+    if (!data?.users) return [];
+    return data.users.filter((u) => !hiddenSet.has(u.id));
+  }, [data, hiddenSet]);
+
+  const mainRows = useMemo(() => {
+    return visibleRows.filter((u) => !keptSet.has(u.id));
+  }, [visibleRows, keptSet]);
+
+  const keptRows = useMemo(() => {
+    return visibleRows.filter((u) => keptSet.has(u.id));
+  }, [visibleRows, keptSet]);
+
+  const sort = (rows: NotBackUser[]) =>
     sortBy === "oldest"
       ? [...rows].sort((a, b) => a.position - b.position)
-      : [...rows].sort((a, b) => b.user.followers - a.user.followers);
+      : [...rows].sort((a, b) => b.followers - a.followers);
 
   return (
     <div>
       <Header
         title={
-          idsReady ? (
-            <>
-              {view.following} following · {view.followBack} follow back · {view.dont} don&apos;t
-            </>
+          data?.counts ? (
+            `${data.counts.following} following · ${data.counts.followBack} follow back · ${data.counts.dont} don't · ${data.counts.verified} verified`
           ) : (
             "Not following back"
           )
         }
-        synced={synced}
+        synced={data?.verifiedAt}
+        reportedLabel={
+          data?.counts
+            ? `X profile: ${data.counts.reportedFollowing} following, ${data.counts.reportedFollowers} followers`
+            : undefined
+        }
       >
-        <RefreshButton
-          cost={3}
-          onDone={(n) => {
-            setNote(n);
-            onChange();
-          }}
-          run={async () => {
-            const a = await incrementalFollowings();
-            const b = await incrementalFollowers();
-            const c = await driftCheck();
-            const calls = a.calls + b.calls + c.calls;
-            const failed = [a, b, c].find((r) => !r.ok);
-            return {
-              ok: !failed,
-              calls,
-              newFollowing: a.newFollowing,
-              newFollowers: b.newFollowers,
-              error: failed?.error,
-            };
-          }}
-        />
+        <button disabled={busy} onClick={handleRefresh} className={buttonCls}>
+          {busy
+            ? "refreshing…"
+            : costEstimate !== null
+            ? `Refresh · ~${costEstimate} call${costEstimate === 1 ? "" : "s"}`
+            : "Refresh"}
+        </button>
       </Header>
-      <Note text={note} />
 
-      {!idsReady ? (
-        <div className="rounded-lg border border-white/10 bg-neutral-900/40 p-4 text-xs text-neutral-400">
-          <p>
-            The follower cache was built before it stored user ids, so this list can&apos;t be
-            trusted yet — it would show people who do follow you. One full sync fixes it.
+      {progressNote && <p className="mb-2 text-xs text-sky-400">{progressNote}</p>}
+      <AmberBanner text={data?.warning} />
+      <AmberBanner text={data?.calibrationWarning} />
+      <ErrorNote text={errorNote} />
+
+      {!data ? (
+        <div className="rounded-xl border border-white/10 bg-neutral-900/40 p-6 text-center">
+          <p className="text-sm text-neutral-300">No data cached yet.</p>
+          <p className="mt-1 text-xs text-neutral-500">
+            Click Refresh to fetch your following and followers from scratch.
           </p>
-          <div className="mt-3">
-            <FullSyncButton onSynced={onChange} onNote={setNote} />
-          </div>
         </div>
       ) : (
         <>
@@ -450,23 +310,26 @@ function NotFollowingBackView({ version, onChange }: { version: number; onChange
               <button
                 key={s}
                 onClick={() => setSortBy(s)}
-                className={`rounded px-2 py-0.5 ${sortBy === s ? "bg-white/10 text-neutral-200" : "hover:text-neutral-300"}`}
+                className={`rounded px-2 py-0.5 ${
+                  sortBy === s ? "bg-white/10 text-neutral-200" : "hover:text-neutral-300"
+                }`}
               >
                 {s === "oldest" ? "oldest followed" : "follower count"}
               </button>
             ))}
           </div>
-          <UndoBar row={unfollow.last} onUndo={unfollow.undo} />
 
-          {view.rows.length === 0 ? (
+          <UndoBar user={unfollow.last} onUndo={unfollow.undo} />
+
+          {mainRows.length === 0 ? (
             <p className="py-8 text-center text-sm text-neutral-500">everyone you follow follows back.</p>
           ) : (
             <ul className="space-y-1.5">
-              {sort(view.rows).map((row) => (
+              {sort(mainRows).map((row) => (
                 <RowShell key={row.id}>
-                  <Account row={row} countsAge />
+                  <Account user={row} />
                   <div className="flex shrink-0 items-center gap-1">
-                    <OpenOnX userName={row.user.userName} />
+                    <OpenOnX userName={row.userName} />
                     <button className={smallBtn} onClick={() => unfollow.mark(row)}>
                       I unfollowed
                     </button>
@@ -485,21 +348,21 @@ function NotFollowingBackView({ version, onChange }: { version: number; onChange
             </ul>
           )}
 
-          {view.kept.length > 0 && (
+          {keptRows.length > 0 && (
             <div className="mt-6">
               <button
                 onClick={() => setShowKept((s) => !s)}
                 className="text-xs text-neutral-500 hover:text-neutral-300"
               >
-                {showKept ? "▾" : "▸"} Keeping ({view.kept.length})
+                {showKept ? "▾" : "▸"} Keeping ({keptRows.length})
               </button>
               {showKept && (
                 <ul className="mt-2 space-y-1.5 opacity-70">
-                  {sort(view.kept).map((row) => (
+                  {sort(keptRows).map((row) => (
                     <RowShell key={row.id}>
-                      <Account row={row} countsAge />
+                      <Account user={row} />
                       <div className="flex shrink-0 items-center gap-1">
-                        <OpenOnX userName={row.user.userName} />
+                        <OpenOnX userName={row.userName} />
                         <button className={smallBtn} onClick={() => unfollow.mark(row)}>
                           I unfollowed
                         </button>
@@ -525,257 +388,333 @@ function NotFollowingBackView({ version, onChange }: { version: number; onChange
   );
 }
 
-/* ---------- sub-tab 2 ---------- */
-
-const INACTIVE_INFO =
-  `Inactive = the post count (posts, replies and reposts; not likes) hasn't changed in at least ${INACTIVE_DAYS} days. ` +
-  "Counts are snapshotted on each full sync, so resolution follows how often you full-sync: " +
-  `with weekly syncs, "${INACTIVE_DAYS} days" really means somewhere between ${INACTIVE_DAYS} and ${INACTIVE_DAYS + 7}.`;
+/* ---------- Sub-tab 2: Inactive (14d) ---------- */
 
 function InactiveView({ version, onChange }: { version: number; onChange: () => void }) {
-  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [liveInactive, setLiveInactive] = useState<InactiveUser[] | null>(null);
+  const [liveUnavailable, setLiveUnavailable] = useState<UnavailableUser[] | null>(null);
+  const [errorNote, setErrorNote] = useState<string | null>(null);
+  const stopRef = useRef(false);
+
   const unfollow = useUnfollow(onChange);
-  const view = useMemo(() => {
+
+  const data: InactiveStorage | null = useMemo(() => {
     void version;
-    return inactive();
-  }, [version]);
-  const lastFullAt = useMemo(() => {
-    void version;
-    return getFollowings().lastFullAt;
+    return getInactive();
   }, [version]);
 
-  const readyAt = view.baselineAt + INACTIVE_DAYS * 24 * 3600 * 1000;
-  const waiting = !view.baselineAt || Date.now() < readyAt;
+  const hiddenSet = useMemo(() => {
+    void version;
+    return new Set(getHidden());
+  }, [version]);
+
+  async function handleRefresh() {
+    setBusy(true);
+    setErrorNote(null);
+    stopRef.current = false;
+    setProgress({ done: 0, total: data?.counts?.following || 0 });
+    setLiveInactive([]);
+    setLiveUnavailable([]);
+
+    try {
+      const res = await refreshInactive(
+        (done, total, currentInactive, currentUnavailable) => {
+          setProgress({ done, total });
+          setLiveInactive(currentInactive);
+          setLiveUnavailable(currentUnavailable);
+        },
+        () => stopRef.current,
+      );
+
+      if (res.cancelled) {
+        setErrorNote("Refresh cancelled — previous data untouched.");
+      } else {
+        onChange();
+      }
+    } catch (e: any) {
+      setErrorNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+      setProgress(null);
+      setLiveInactive(null);
+      setLiveUnavailable(null);
+    }
+  }
+
+  // Button label: Refresh · ~N calls where N = ceil(following/200) + following count
+  const costEstimate = useMemo(() => {
+    if (!data?.counts?.following) return null;
+    return Math.ceil(data.counts.following / 200) + data.counts.following;
+  }, [data]);
+
+  const inactiveList = (busy && liveInactive ? liveInactive : data?.users || []).filter(
+    (u) => !hiddenSet.has(u.id),
+  );
+
+  const unavailableList = (busy && liveUnavailable ? liveUnavailable : data?.unavailable || []).filter(
+    (u) => !hiddenSet.has(u.id),
+  );
 
   return (
     <div>
-      <Header title={`Inactive (${INACTIVE_DAYS}d) · ${view.rows.length}`} synced={lastFullAt} info={INACTIVE_INFO}>
-        <FullSyncButton label="Refresh · full sync" onSynced={onChange} onNote={setNote} />
-      </Header>
-      <Note text={note} />
-
-      {waiting && (
-        <div className="mb-3 rounded-lg border border-white/10 bg-neutral-900/40 p-3 text-xs text-neutral-400">
-          {view.baselineAt ? (
-            <p>
-              Baseline recorded {shortDate(view.baselineAt)}. Inactive accounts will appear from{" "}
-              {shortDate(readyAt)}. Run a full sync at least once a week until then.
-            </p>
+      <Header
+        title={
+          data?.counts ? (
+            `${data.counts.following} following · ${data.counts.inactive} inactive · ${data.counts.unavailable} unavailable`
           ) : (
-            <p>No baseline yet. Run a full sync to record one; inactive accounts appear {INACTIVE_DAYS} days after.</p>
-          )}
-        </div>
-      )}
-      {!waiting && view.unmeasured > 0 && (
-        <p className="mb-2 text-[11px] text-neutral-500">
-          {view.unmeasured} account{view.unmeasured === 1 ? "" : "s"} followed too recently to judge yet.
-        </p>
-      )}
-      {view.unmeasured > 0 && <CheckNow version={version} onChange={onChange} />}
-
-      <UndoBar row={unfollow.last} onUndo={unfollow.undo} />
-      {view.rows.length === 0 ? (
-        !waiting && <p className="py-8 text-center text-sm text-neutral-500">nobody you follow has gone quiet.</p>
-      ) : (
-        <ul className="space-y-1.5">
-          {view.rows.map((row) => (
-            <RowShell key={row.id}>
-              <div className="min-w-0">
-                <Account row={row} />
-                <p className="text-[11px] text-amber-300/80">{inactiveLabel(row)}</p>
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                <OpenOnX userName={row.user.userName} />
-                <button className={smallBtn} onClick={() => unfollow.mark(row)}>
-                  I unfollowed
-                </button>
-              </div>
-            </RowShell>
-          ))}
-        </ul>
-      )}
-    </div>
-  );
-}
-
-function inactiveLabel(row: InactiveRow): string {
-  if (!row.viaCheck) return `no activity since at least ${shortDate(row.since)}`;
-  const checked = `checked ${shortDate(row.viaCheck)}`;
-  return row.since ? `last post ${shortDate(row.since)} · ${checked}` : `no posts visible · ${checked}`;
-}
-
-/**
- * The bootstrap: one timeline read per account that snapshots can't judge yet.
- * Exact count, a confirm, progress, and a stop button — it's the expensive path.
- */
-function CheckNow({ version, onChange }: { version: number; onChange: () => void }) {
-  const [confirming, setConfirming] = useState(false);
-  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
-  const [note, setNote] = useState<string | null>(null);
-  const stop = useRef(false);
-
-  // Accounts snapshots can't judge yet, not marked unfollowed, not checked this week.
-  const ids = useMemo(() => {
-    void version;
-    const hidden = getHidden();
-    const activity = getActivity();
-    const checked = getChecked();
-    const weekAgo = Date.now() - 7 * 24 * 3600 * 1000;
-    return allFollowing()
-      .filter(
-        (r) =>
-          !hidden.has(r.id) &&
-          activeness(activity[r.id]).status === "unknown" &&
-          !((checked[r.id]?.checkedAt ?? 0) > weekAgo),
-      )
-      .map((r) => r.id);
-  }, [version]);
-
-  async function run() {
-    setConfirming(false);
-    stop.current = false;
-    setProgress({ done: 0, total: ids.length });
-    const r = await checkActivityNow(
-      ids,
-      (done, total) => {
-        setProgress({ done, total });
-        if (done % 10 === 0) onChange();
-      },
-      () => stop.current,
-    );
-    setProgress(null);
-    setNote(outcomeNote(r));
-    onChange();
-  }
-
-  if (!ids.length && !note) return null;
-
-  if (progress) {
-    return (
-      <p className="mb-3 flex items-center gap-2 text-xs text-neutral-400">
-        checking {progress.done}/{progress.total}…
-        <button className="text-red-400 hover:text-red-300" onClick={() => (stop.current = true)}>
-          stop
+            "Inactive (14d)"
+          )
+        }
+        synced={data?.checkedAt}
+        reportedLabel={
+          data?.counts?.reportedFollowing ? `X profile: ${data.counts.reportedFollowing} following` : undefined
+        }
+      >
+        <button disabled={busy} onClick={handleRefresh} className={buttonCls}>
+          {busy
+            ? "refreshing…"
+            : costEstimate !== null
+            ? `Refresh · ~${costEstimate} call${costEstimate === 1 ? "" : "s"}`
+            : "Refresh"}
         </button>
-      </p>
-    );
-  }
+      </Header>
 
-  return (
-    <div className="mb-3 text-xs text-neutral-500">
-      {confirming ? (
-        <span className="flex flex-wrap items-center gap-1.5 text-neutral-300">
-          Read the timeline of {ids.length} accounts, one call each — {ids.length} calls. Confirm?
-          <button className="rounded-md bg-white/10 px-2 py-1 font-medium hover:bg-white/20" onClick={() => void run()}>
-            Yes
-          </button>
-          <button className="px-1 text-neutral-500 hover:text-neutral-300" onClick={() => setConfirming(false)}>
+      {progress && (
+        <div className="mb-3 flex items-center justify-between rounded-lg border border-sky-500/20 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">
+          <span>
+            Checking accounts: {progress.done} / {progress.total}
+          </span>
+          <button
+            onClick={() => {
+              stopRef.current = true;
+            }}
+            className="rounded bg-red-500/20 px-2 py-0.5 text-red-300 hover:bg-red-500/30"
+          >
             Cancel
           </button>
-        </span>
-      ) : ids.length === 0 ? null : (
+        </div>
+      )}
+
+      <AmberBanner text={data?.warning} />
+      <ErrorNote text={errorNote} />
+
+      {!data && !busy ? (
+        <div className="rounded-xl border border-white/10 bg-neutral-900/40 p-6 text-center">
+          <p className="text-sm text-neutral-300">No activity checked yet.</p>
+          <p className="mt-1 text-xs text-neutral-500">
+            Click Refresh to directly inspect recent activity for every followed account.
+          </p>
+        </div>
+      ) : (
         <>
-          <button className="text-sky-400/80 hover:text-sky-300" onClick={() => setConfirming(true)}>
-            Check now instead (~{ids.length} calls)
-          </button>
-          <span className="ml-1.5">— most of the time, waiting two weeks is the right call.</span>
+          <UndoBar user={unfollow.last} onUndo={unfollow.undo} />
+
+          {inactiveList.length === 0 && !busy ? (
+            <p className="py-8 text-center text-sm text-neutral-500">nobody you follow has gone quiet.</p>
+          ) : (
+            <ul className="space-y-1.5">
+              {inactiveList.map((row) => (
+                <RowShell key={row.id}>
+                  <div className="min-w-0">
+                    <Account user={row} />
+                    <p className="text-[11px] text-amber-300/80">
+                      {row.neverPosted
+                        ? "never posted"
+                        : row.lastActiveAt
+                        ? `last active ${shortDate(row.lastActiveAt)} (${daysAgo(row.lastActiveAt)})`
+                        : "no posts found"}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1">
+                    <OpenOnX userName={row.userName} />
+                    <button className={smallBtn} onClick={() => unfollow.mark(row)}>
+                      I unfollowed
+                    </button>
+                  </div>
+                </RowShell>
+              ))}
+            </ul>
+          )}
+
+          {unavailableList.length > 0 && (
+            <div className="mt-6">
+              <p className="mb-2 text-xs font-medium text-neutral-400">
+                Unavailable ({unavailableList.length})
+              </p>
+              <ul className="space-y-1.5 opacity-80">
+                {unavailableList.map((row) => (
+                  <RowShell key={row.id}>
+                    <div className="min-w-0">
+                      <Account user={row} />
+                      <p className="text-[11px] text-red-400/80">{row.reason}</p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <OpenOnX userName={row.userName} />
+                      <button className={smallBtn} onClick={() => unfollow.mark(row)}>
+                        I unfollowed
+                      </button>
+                    </div>
+                  </RowShell>
+                ))}
+              </ul>
+            </div>
+          )}
         </>
       )}
-      <Note text={note} />
     </div>
   );
 }
 
-/* ---------- sub-tab 3 ---------- */
+/* ---------- Sub-tab 3: All following ---------- */
 
 function AllFollowingView({ version, onChange }: { version: number; onChange: () => void }) {
   const [oldestFirst, setOldestFirst] = useState(true);
   const [q, setQ] = useState("");
-  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [errorNote, setErrorNote] = useState<string | null>(null);
+
+  const data: AllFollowingStorage | null = useMemo(() => {
+    void version;
+    return getAllFollowing();
+  }, [version]);
+
+  const hiddenSet = useMemo(() => {
+    void version;
+    return new Set(getHidden());
+  }, [version]);
+
+  async function handleRefresh() {
+    setBusy(true);
+    setErrorNote(null);
+    try {
+      await refreshAllFollowing();
+      onChange();
+    } catch (e: any) {
+      setErrorNote(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  // Cost estimate: ceil(following/200) + 1
+  const costEstimate = useMemo(() => {
+    if (!data?.counts?.following) return null;
+    return Math.ceil(data.counts.following / 200) + 1;
+  }, [data]);
 
   const rows = useMemo(() => {
-    void version;
-    return allFollowing();
-  }, [version]);
-  const hidden = useMemo(() => {
-    void version;
-    return getHidden();
-  }, [version]);
-  const synced = useMemo(() => {
-    void version;
-    const f = getFollowings();
-    return Math.max(f.lastIncrementalAt, f.lastFullAt);
-  }, [version]);
+    if (!data?.order || !data.users) return [];
+    const N = data.order.length;
+    return data.order
+      .map((id, idx) => {
+        const u = data.users[id];
+        if (!u) return null;
+        return {
+          ...u,
+          position: N - idx, // position 1 is oldest followed
+        };
+      })
+      .filter((r): r is AllFollowingUser & { position: number } => r !== null);
+  }, [data]);
 
   const needle = q.trim().toLowerCase().replace(/^@/, "");
-  const shown = rows
-    .filter(
-      (r) =>
-        !needle || r.user.userName.toLowerCase().includes(needle) || r.user.name.toLowerCase().includes(needle),
-    )
-    .sort((a, b) => (oldestFirst ? a.position - b.position : b.position - a.position));
+  const shown = useMemo(() => {
+    return rows
+      .filter(
+        (r) =>
+          !needle ||
+          r.userName.toLowerCase().includes(needle) ||
+          r.name.toLowerCase().includes(needle),
+      )
+      .sort((a, b) => (oldestFirst ? a.position - b.position : b.position - a.position));
+  }, [rows, needle, oldestFirst]);
 
   return (
     <div>
-      <Header title={`All following · ${rows.length}`} synced={synced}>
-        <RefreshButton
-          cost={1}
-          run={incrementalFollowings}
-          onDone={(n) => {
-            setNote(n);
-            onChange();
-          }}
-        />
+      <Header
+        title={data?.counts ? `${data.counts.following} following` : "All following"}
+        synced={data?.syncedAt}
+        reportedLabel={
+          data?.counts?.reportedFollowing ? `X profile: ${data.counts.reportedFollowing} following` : undefined
+        }
+      >
+        <button disabled={busy} onClick={handleRefresh} className={buttonCls}>
+          {busy
+            ? "refreshing…"
+            : costEstimate !== null
+            ? `Refresh · ~${costEstimate} call${costEstimate === 1 ? "" : "s"}`
+            : "Refresh"}
+        </button>
       </Header>
-      <Note text={note} />
 
-      <div className="mb-3 flex flex-wrap items-center gap-2">
-        <input
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="search name or @handle"
-          className="min-w-0 flex-1 rounded-md border border-white/10 bg-black/40 px-3 py-1.5 text-sm outline-none placeholder:text-neutral-600 focus:border-white/30"
-        />
-        <div className="flex gap-1 text-xs text-neutral-500">
-          {[true, false].map((v) => (
-            <button
-              key={String(v)}
-              onClick={() => setOldestFirst(v)}
-              className={`rounded px-2 py-1 ${oldestFirst === v ? "bg-white/10 text-neutral-200" : "hover:text-neutral-300"}`}
-            >
-              {v ? "Oldest first" : "Newest first"}
-            </button>
-          ))}
+      <AmberBanner text={data?.warning} />
+      <ErrorNote text={errorNote} />
+
+      {!data ? (
+        <div className="rounded-xl border border-white/10 bg-neutral-900/40 p-6 text-center">
+          <p className="text-sm text-neutral-300">No following list cached yet.</p>
+          <p className="mt-1 text-xs text-neutral-500">
+            Click Refresh to fetch your complete followings list.
+          </p>
         </div>
-      </div>
-      <p className="mb-2 text-[11px] text-neutral-600">
-        X doesn&apos;t expose when you followed someone, only the order. The number is the reliable
-        part; a date appears only for accounts followed after this app started tracking.
-      </p>
-
-      {shown.length === 0 ? (
-        <p className="py-8 text-center text-sm text-neutral-500">no match.</p>
       ) : (
-        <ul className="space-y-1.5">
-          {shown.map((row) => (
-            <RowShell key={row.id}>
-              <div className="flex min-w-0 items-center gap-3">
-                <span className="w-10 shrink-0 text-right font-mono text-xs text-neutral-600">#{row.position}</span>
-                <div className="min-w-0">
-                  <Account row={row} />
-                  {(row.followedApprox || hidden.has(row.id)) && (
-                    <p className="text-[11px] text-neutral-500">
-                      {row.followedApprox && `followed ~${shortDate(row.followedApprox)}`}
-                      {row.followedApprox && hidden.has(row.id) && " · "}
-                      {hidden.has(row.id) && "marked unfollowed"}
-                    </p>
-                  )}
-                </div>
-              </div>
-              <OpenOnX userName={row.user.userName} />
-            </RowShell>
-          ))}
-        </ul>
+        <>
+          <div className="mb-3 flex flex-wrap items-center gap-2">
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="search name or @handle"
+              className="min-w-0 flex-1 rounded-md border border-white/10 bg-black/40 px-3 py-1.5 text-sm outline-none placeholder:text-neutral-600 focus:border-white/30"
+            />
+            <div className="flex gap-1 text-xs text-neutral-500">
+              {[true, false].map((v) => (
+                <button
+                  key={String(v)}
+                  onClick={() => setOldestFirst(v)}
+                  className={`rounded px-2 py-1 ${
+                    oldestFirst === v ? "bg-white/10 text-neutral-200" : "hover:text-neutral-300"
+                  }`}
+                >
+                  {v ? "Oldest first" : "Newest first"}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <p className="mb-2 text-[11px] text-neutral-600">
+            X doesn&apos;t expose when you followed someone, only the order. The number is the reliable
+            part; a date appears only for accounts followed after this app started tracking.
+          </p>
+
+          {shown.length === 0 ? (
+            <p className="py-8 text-center text-sm text-neutral-500">no match.</p>
+          ) : (
+            <ul className="space-y-1.5">
+              {shown.map((row) => (
+                <RowShell key={row.id}>
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="w-10 shrink-0 text-right font-mono text-xs text-neutral-600">
+                      #{row.position}
+                    </span>
+                    <div className="min-w-0">
+                      <Account user={row} />
+                      {(row.firstSeenAt || hiddenSet.has(row.id)) && (
+                        <p className="text-[11px] text-neutral-500">
+                          {row.firstSeenAt && `followed ~${shortDate(row.firstSeenAt)}`}
+                          {row.firstSeenAt && hiddenSet.has(row.id) && " · "}
+                          {hiddenSet.has(row.id) && "marked unfollowed"}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <OpenOnX userName={row.userName} />
+                </RowShell>
+              ))}
+            </ul>
+          )}
+        </>
       )}
     </div>
   );
